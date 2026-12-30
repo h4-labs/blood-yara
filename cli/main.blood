@@ -21,12 +21,79 @@ fn usage() needs { std.sys.Stdio } {
     std.sys.Stdio.eprintln("")
     std.sys.Stdio.eprintln("Usage:")
     std.sys.Stdio.eprintln("  blood-yara scan <FILE> [--rules FILE.yar] [--tag TAG] [--min-severity LVL] [--format summary|json|sarif|csv]")
+    std.sys.Stdio.eprintln("  blood-yara scan-dir <DIR> [--rules FILE.yar] [--tag TAG] [--min-severity LVL] [--format summary|json]")
     std.sys.Stdio.eprintln("  blood-yara rules [--format json]")
     std.sys.Stdio.eprintln("  blood-yara tags [--format json]")
     std.sys.Stdio.eprintln("  blood-yara explain <RULE_ID>")
     std.sys.Stdio.eprintln("  blood-yara verify-models")
     std.sys.Stdio.eprintln("  blood-yara mcp")
     std.sys.Stdio.eprintln("  blood-yara version")
+}
+
+fn skip_dir_name(name: str) -> bool {
+    match name {
+        ".git" => true
+        ".blood" => true
+        "target" => true
+        "node_modules" => true
+        "__pycache__" => true
+        ".venv" => true
+        _ => false
+    }
+}
+
+fn walk_scan_files(root: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    let stk_p: Vec<str> = [root.clone()]
+    let stk_d: Vec<u64> = [0u64]
+    while (stk_p.len() > 0u64 && out.len() < 4096u64) {
+        let p_opt: Option<str> = try { .Some(stk_p.pop()?) } catch { std.NotFound { .. } => .None }
+        let d = try { stk_d.pop()? } catch { std.NotFound { .. } => 0u64 }
+        let dir = match p_opt { .Some(s) => s, .None => break }
+        if d > 12u64 { continue }
+        let entries = try { std.sys.Fs.list(dir)? } catch { std.sys.IoError { .. } => continue }
+        for e in entries {
+            if out.len() >= 4096u64 { break }
+            if e.name == "." || e.name == ".." { continue }
+            let full = if dir.ends_with("/") { "$dir${e.name}" } else { "$dir/${e.name}" }
+            match e.kind {
+                .Symlink => continue
+                .Dir => {
+                    if !skip_dir_name(e.name) && d < 12u64 {
+                        stk_p.push(full)
+                        stk_d.push(d + 1u64)
+                    }
+                }
+                .File => {
+                    let st = try { std.sys.Fs.stat(full)? } catch { std.sys.IoError { .. } => continue }
+                    if st.len <= 16777216u64 { out.push(full) }
+                }
+                .Other => continue
+            }
+        }
+    }
+    out.sort_by { a, b => if a < b { .Less } else if a > b { .Greater } else { .Equal } }
+    out
+}
+
+fn filter_yara_matches(matches: [RuleMatch], tag_filter: str, min_sev: u8) -> Vec<RuleMatch> {
+    if tag_filter.len() == 0u64 && min_sev == 0u8 {
+        let cp: Vec<RuleMatch> = []
+        for m in matches { cp.push(m.clone()) }
+        return cp
+    }
+    let kept: Vec<RuleMatch> = []
+    for m in matches {
+        if severity_rank(m.severity) < min_sev { continue }
+        if tag_filter.len() > 0u64 {
+            let matched_t = for tg in m.tags {
+                if std.text.ascii_lower_str(tg).contains(tag_filter) { break true }
+            } else { false }
+            if !matched_t { continue }
+        }
+        kept.push(m.clone())
+    }
+    kept
 }
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
@@ -110,7 +177,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
             }
         }
     }
-    if cmd != "scan" {
+    if cmd != "scan" && cmd != "scan-dir" {
         std.sys.Stdio.eprintln("blood-yara: unknown command '$cmd'")
         usage()
         return 2u8
@@ -146,13 +213,9 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
         }
     }
     if file_path.len() == 0u64 {
-        std.sys.Stdio.eprintln("blood-yara: 'scan' requires <FILE>")
+        std.sys.Stdio.eprintln("blood-yara: '$cmd' requires <PATH>")
         return 2u8
     }
-    let raw = try { std.sys.Fs.read(file_path)? } catch { std.sys.IoError { .. } => {
-        std.sys.Stdio.eprintln("blood-yara: failed to read '$file_path'")
-        return 1u8
-    } }
     let extra: Vec<YaraRule> = []
     if rules_path.len() > 0u64 {
         let rraw = try { std.sys.Fs.read(rules_path)? } catch { std.sys.IoError { .. } => {
@@ -162,21 +225,44 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
         let rtxt = std.text.from_utf8_lossy(rraw.view_of())
         extra = parse_yara_rules(rtxt)
     }
-    let report = scan_bytes_with_rules(raw.view_of(), file_path, extra.view_of())
-    if tag_filter.len() > 0u64 || min_sev > 0u8 {
-        let kept: Vec<RuleMatch> = []
-        for m in report.matches {
-            if severity_rank(m.severity) < min_sev { continue }
-            if tag_filter.len() > 0u64 {
-                let matched_t = for tg in m.tags {
-                    if std.text.ascii_lower_str(tg).contains(tag_filter) { break true }
-                } else { false }
-                if !matched_t { continue }
+    if cmd == "scan-dir" {
+        let files = walk_scan_files(file_path)
+        let out = std.bytes.Bytes.with_capacity(2048u64)
+        let total_hits: u64 = 0u64
+        let matched_files: u64 = 0u64
+        let as_json = std.text.ascii_lower_str(fmt) == "json"
+        if as_json { out.push_str("{\"schema\":\"blood-yara-dir/v1\",\"files_scanned\":${files.len()},\"reports\":[") }
+        let emitted: u64 = 0u64
+        for fp in files {
+            let fraw = try { std.sys.Fs.read(fp)? } catch { std.sys.IoError { .. } => continue }
+            let rep = scan_bytes_with_rules(fraw.view_of(), fp, extra.view_of())
+            rep.matches = filter_yara_matches(rep.matches.view_of(), tag_filter, min_sev)
+            if rep.matches.len() > 0u64 {
+                matched_files += 1u64
+                total_hits += rep.matches.len()
+                if as_json {
+                    if emitted > 0u64 { out.push_byte(44u8) }
+                    out.push_str(emit_json(rep))
+                } else {
+                    out.push_str(emit_summary(rep))
+                }
+                emitted += 1u64
             }
-            kept.push(m.clone())
         }
-        report.matches = kept
+        if as_json {
+            out.push_str("],\"matched_files\":${matched_files},\"total_matches\":${total_hits}}\n")
+        } else {
+            out.push_str("Scanned ${files.len()} file(s); matched_files=${matched_files} total_matches=${total_hits}\n")
+        }
+        let _ = try { write_stdout_str(std.text.from_utf8_lossy(out.view_of()))? } catch { std.sys.IoError { .. } => return 1u8 }
+        return 0u8
     }
+    let raw = try { std.sys.Fs.read(file_path)? } catch { std.sys.IoError { .. } => {
+        std.sys.Stdio.eprintln("blood-yara: failed to read '$file_path'")
+        return 1u8
+    } }
+    let report = scan_bytes_with_rules(raw.view_of(), file_path, extra.view_of())
+    report.matches = filter_yara_matches(report.matches.view_of(), tag_filter, min_sev)
     match render_report(report, fmt) {
         .Ok(s) => {
             let _ = try { write_stdout_str(s)? } catch { std.sys.IoError { .. } => return 1u8 }

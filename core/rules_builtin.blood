@@ -1,4 +1,4 @@
-// 16 curated MITRE-tagged YARA rules for malware triage, packers, scripts, and secrets (deps: [], caps: []).
+// 24 curated MITRE-tagged YARA rules for malware triage, packers, scripts, cloud secrets, and containers (deps: [], caps: []).
 
 pub fn builtin_yara_rules() -> Vec<YaraRule> {
     [
@@ -184,6 +184,102 @@ pub fn builtin_yara_rules() -> Vec<YaraRule> {
             patterns: [
                 YaraPattern { id: "$$l1", kind: .Regex, raw: "certutil(\\.exe)?\\s+.*-(urlcache|decode)", nocase: true, wide: true, ascii: true, fullword: false, xor_scan: false },
                 YaraPattern { id: "$$l2", kind: .Regex, raw: "mshta(\\.exe)?\\s+https?://", nocase: true, wide: true, ascii: true, fullword: false, xor_scan: false },
+            ]
+        },
+        YaraRule {
+            id: "BYARA-017", name: "Kerberos / Ticket Abuse Tooling Markers", severity: .Critical
+            tags: ["attack.credential-access", "attack.t1558.003", "windows"]
+            description: "References Kerberoasting or Golden/Silver Ticket tooling (Rubeus, Invoke-Kerberoast, kerberos::golden)."
+            remediation: "Reset krbtgt twice if ticket forgery is suspected and audit SPN/TGT logs (4768/4769)."
+            require_format: "", min_matches: 1u64, min_entropy: 0.0, condition: "1 of them"
+            patterns: [
+                YaraPattern { id: "$$k1", kind: .Literal, raw: "Invoke-Kerberoast", nocase: true, wide: true, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$k2", kind: .Literal, raw: "kerberos::golden", nocase: true, wide: true, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$k3", kind: .Literal, raw: "Rubeus.exe", nocase: true, wide: true, ascii: true, fullword: false, xor_scan: false },
+            ]
+        },
+        YaraRule {
+            id: "BYARA-018", name: "Embedded Cloud or VCS Secret Token Marker", severity: .High
+            tags: ["attack.credential-access", "attack.t1552.001", "secret"]
+            description: "Contains recognizable cloud/VCS API token prefixes or secret assignment markers (values are redacted)."
+            remediation: "Revoke and rotate the credential immediately and move secrets to a vault."
+            require_format: "", min_matches: 1u64, min_entropy: 0.0, condition: "1 of them"
+            patterns: [
+                YaraPattern { id: "$$s1", kind: .Literal, raw: "AKIAIOSFODNN7EXAMPLE", nocase: false, wide: false, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$s2", kind: .Regex, raw: "(ghp_|gho_|glpat-|sk-ant-)\\w\\w\\w\\w\\w\\w\\w\\w+", nocase: false, wide: false, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$s3", kind: .Literal, raw: "aws_secret_access_key", nocase: true, wide: false, ascii: true, fullword: false, xor_scan: false },
+            ]
+        },
+        YaraRule {
+            id: "BYARA-019", name: "Tunnel / C2 Proxy Framework Indicators", severity: .High
+            tags: ["attack.command-and-control", "attack.t1090", "c2"]
+            description: "References pivoting or C2 implants such as chisel, ligolo, or sliver markers."
+            remediation: "Inspect outbound connections, JA4 fingerprints, and process ancestry."
+            require_format: "", min_matches: 2u64, min_entropy: 0.0, condition: "2 of them"
+            patterns: [
+                YaraPattern { id: "$$c1", kind: .Literal, raw: "chisel", nocase: true, wide: false, ascii: true, fullword: true, xor_scan: false },
+                YaraPattern { id: "$$c2", kind: .Literal, raw: "ligolo", nocase: true, wide: false, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$c3", kind: .Literal, raw: "sliverpb", nocase: false, wide: false, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$c4", kind: .Literal, raw: "socks5", nocase: true, wide: false, ascii: true, fullword: false, xor_scan: false },
+            ]
+        },
+        YaraRule {
+            id: "BYARA-020", name: "Scheduled Task / WMI Persistence Markers", severity: .Medium
+            tags: ["attack.persistence", "attack.t1053.005", "windows"]
+            description: "Contains schtasks /create or WMI/PowerShell task registration primitives."
+            remediation: "Audit Task Scheduler entries and WMI EventFilter/Consumer bindings."
+            require_format: "", min_matches: 1u64, min_entropy: 0.0, condition: "1 of them"
+            patterns: [
+                YaraPattern { id: "$$t1", kind: .Regex, raw: "schtasks(\\.exe)?\\s+/create", nocase: true, wide: true, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$t2", kind: .Literal, raw: "Register-ScheduledTask", nocase: true, wide: true, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$t3", kind: .Literal, raw: "Win32_ProcessStartup", nocase: false, wide: true, ascii: true, fullword: false, xor_scan: false },
+            ]
+        },
+        YaraRule {
+            id: "BYARA-021", name: "Linux Container Escape / Credential Access", severity: .High
+            tags: ["attack.privilege-escalation", "attack.t1611", "linux"]
+            description: "References docker.sock, /etc/shadow, or CAP_SYS_ADMIN container escape paths."
+            remediation: "Remove host socket mounts and enforce non-privileged seccomp/AppArmor profiles."
+            require_format: "", min_matches: 1u64, min_entropy: 0.0, condition: "1 of them"
+            patterns: [
+                YaraPattern { id: "$$e1", kind: .Literal, raw: "/var/run/docker.sock", nocase: false, wide: false, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$e2", kind: .Literal, raw: "CAP_SYS_ADMIN", nocase: true, wide: false, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$e3", kind: .Literal, raw: "/etc/shadow", nocase: false, wide: false, ascii: true, fullword: false, xor_scan: false },
+            ]
+        },
+        YaraRule {
+            id: "BYARA-022", name: "AMSI / ETW / Defender Tampering Indicators", severity: .High
+            tags: ["attack.defense-evasion", "attack.t1562.001", "windows"]
+            description: "Attempts to disable Microsoft Defender, bypass AMSI, or patch ETW telemetry."
+            remediation: "Re-enable tamper protection and investigate the parent process tree."
+            require_format: "", min_matches: 1u64, min_entropy: 0.0, condition: "1 of them"
+            patterns: [
+                YaraPattern { id: "$$d1", kind: .Literal, raw: "DisableRealtimeMonitoring", nocase: true, wide: true, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$d2", kind: .Literal, raw: "amsiInitFailed", nocase: true, wide: true, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$d3", kind: .Literal, raw: "EtwEventWrite", nocase: false, wide: true, ascii: true, fullword: false, xor_scan: false },
+            ]
+        },
+        YaraRule {
+            id: "BYARA-023", name: "Office Macro / Script Dropper Indicators", severity: .Medium
+            tags: ["attack.initial-access", "attack.t1566.001", "macro"]
+            description: "Contains VBA AutoOpen/Document_Open paired with WScript.Shell or CreateObject execution."
+            remediation: "Block unsigned macros via policy and inspect the embedded OLE stream offline."
+            require_format: "", min_matches: 2u64, min_entropy: 0.0, condition: "2 of them"
+            patterns: [
+                YaraPattern { id: "$$m1", kind: .Literal, raw: "AutoOpen", nocase: true, wide: true, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$m2", kind: .Literal, raw: "Document_Open", nocase: true, wide: true, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$m3", kind: .Literal, raw: "WScript.Shell", nocase: true, wide: true, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$m4", kind: .Literal, raw: "CreateObject", nocase: true, wide: true, ascii: true, fullword: false, xor_scan: false },
+            ]
+        },
+        YaraRule {
+            id: "BYARA-024", name: "Remote Pipe-to-Shell Installer Pattern", severity: .Medium
+            tags: ["attack.execution", "attack.t1059.004", "supply-chain"]
+            description: "Script downloads a remote resource and pipes directly into sh/bash."
+            remediation: "Download to disk, verify SHA-256 checksum or signature, and review before execution."
+            require_format: "", min_matches: 1u64, min_entropy: 0.0, condition: "1 of them"
+            patterns: [
+                YaraPattern { id: "$$p1", kind: .Regex, raw: "(curl|wget)\\s+.*\\|\\s*(ba)?sh", nocase: true, wide: false, ascii: true, fullword: false, xor_scan: false },
             ]
         },
     ]
