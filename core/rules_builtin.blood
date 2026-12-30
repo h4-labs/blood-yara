@@ -1,0 +1,190 @@
+// 16 curated MITRE-tagged YARA rules for malware triage, packers, scripts, and secrets (deps: [], caps: []).
+
+pub fn builtin_yara_rules() -> Vec<YaraRule> {
+    [
+        YaraRule {
+            id: "BYARA-001", name: "PE Process Injection API Triad", severity: .Critical
+            tags: ["attack.defense-evasion", "attack.t1055", "windows", "pe"]
+            description: "PE file references VirtualAllocEx, WriteProcessMemory, and CreateRemoteThread."
+            remediation: "Quarantine sample, inspect imports/call graph, and review process-injection telemetry (Sysmon 8/10)."
+            require_format: "pe", min_matches: 3u64, min_entropy: 0.0, condition: "all of them"
+            patterns: [
+                YaraPattern { id: "$$a", kind: .Literal, raw: "VirtualAllocEx", nocase: false, wide: true, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$b", kind: .Literal, raw: "WriteProcessMemory", nocase: false, wide: true, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$c", kind: .Literal, raw: "CreateRemoteThread", nocase: false, wide: true, ascii: true, fullword: false, xor_scan: false },
+            ]
+        },
+        YaraRule {
+            id: "BYARA-002", name: "UPX Packed Executable", severity: .Low
+            tags: ["attack.defense-evasion", "attack.t1027.002", "packer"]
+            description: "Binary contains UPX section markers (UPX0/UPX1/UPX!)."
+            remediation: "Unpack in an isolated sandbox before static triage."
+            require_format: "", min_matches: 2u64, min_entropy: 0.0, condition: "2 of them"
+            patterns: [
+                YaraPattern { id: "$$s0", kind: .Literal, raw: "UPX0", nocase: false, wide: false, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$s1", kind: .Literal, raw: "UPX1", nocase: false, wide: false, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$s2", kind: .Literal, raw: "UPX!", nocase: false, wide: false, ascii: true, fullword: false, xor_scan: false },
+            ]
+        },
+        YaraRule {
+            id: "BYARA-003", name: "High-Entropy Packed PE Binary", severity: .Medium
+            tags: ["attack.defense-evasion", "attack.t1027.002", "pe"]
+            description: "PE file exhibits overall Shannon entropy >= 7.2 bits/byte suggesting packing or encryption."
+            remediation: "Verify publisher signature and inspect section entropy table."
+            require_format: "pe", min_matches: 0u64, min_entropy: 7.2, condition: "pe.is_pe and entropy >= 7.2"
+            patterns: [
+                YaraPattern { id: "$$mz", kind: .Hex, raw: "4D 5A [2-128] 50 45 00 00", nocase: false, wide: false, ascii: false, fullword: false, xor_scan: false },
+            ]
+        },
+        YaraRule {
+            id: "BYARA-004", name: "PowerShell Download Cradle", severity: .High
+            tags: ["attack.execution", "attack.t1059.001", "script"]
+            description: "Contains PowerShell download/execution primitives (DownloadString, IEX, FromBase64String)."
+            remediation: "Decode payload offline and correlate PowerShell 4104 logs."
+            require_format: "", min_matches: 2u64, min_entropy: 0.0, condition: "2 of them"
+            patterns: [
+                YaraPattern { id: "$$p1", kind: .Literal, raw: "DownloadString", nocase: true, wide: true, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$p2", kind: .Literal, raw: "FromBase64String", nocase: true, wide: true, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$p3", kind: .Literal, raw: "Invoke-Expression", nocase: true, wide: true, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$p4", kind: .Literal, raw: "AmsiUtils", nocase: true, wide: true, ascii: true, fullword: false, xor_scan: false },
+            ]
+        },
+        YaraRule {
+            id: "BYARA-005", name: "LSASS Credential Dumper Indicators", severity: .Critical
+            tags: ["attack.credential-access", "attack.t1003.001"]
+            description: "References sekurlsa, comsvcs MiniDump, or lsass.exe memory dump indicators."
+            remediation: "Treat host credentials as compromised and rotate Kerberos/local secrets."
+            require_format: "", min_matches: 1u64, min_entropy: 0.0, condition: "1 of them"
+            patterns: [
+                YaraPattern { id: "$$m1", kind: .Literal, raw: "sekurlsa::", nocase: true, wide: true, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$m2", kind: .Literal, raw: "comsvcs.dll", nocase: true, wide: true, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$m3", kind: .Literal, raw: "MiniDumpWriteDump", nocase: false, wide: true, ascii: true, fullword: false, xor_scan: false },
+            ]
+        },
+        YaraRule {
+            id: "BYARA-006", name: "PHP/JSP/ASP Webshell Signature", severity: .Critical
+            tags: ["attack.persistence", "attack.t1505.003", "webshell"]
+            description: "Script invokes dynamic code execution over HTTP request parameters."
+            remediation: "Isolate web root, inspect access logs for POST spikes, and rebuild container/image."
+            require_format: "", min_matches: 1u64, min_entropy: 0.0, condition: "1 of them"
+            patterns: [
+                YaraPattern { id: "$$w1", kind: .Regex, raw: "(eval|system|passthru|shell_exec)\\s*\\(\\s*(base64_decode|\\$$_GET|\\$$_POST|\\$$_REQUEST)", nocase: true, wide: false, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$w2", kind: .Literal, raw: "Runtime.getRuntime().exec(", nocase: false, wide: false, ascii: true, fullword: false, xor_scan: false },
+            ]
+        },
+        YaraRule {
+            id: "BYARA-007", name: "Ransom Note / Backup Destruction Markers", severity: .Critical
+            tags: ["attack.impact", "attack.t1486", "attack.t1490"]
+            description: "Contains ransomware shadow-copy deletion commands or ransom-note phrasing."
+            remediation: "Isolate affected host immediately and preserve volatile memory and backups."
+            require_format: "", min_matches: 1u64, min_entropy: 0.0, condition: "1 of them"
+            patterns: [
+                YaraPattern { id: "$$r1", kind: .Regex, raw: "vssadmin(\\.exe)?\\s+delete\\s+shadows", nocase: true, wide: true, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$r2", kind: .Literal, raw: "Your files have been encrypted", nocase: true, wide: true, ascii: true, fullword: false, xor_scan: false },
+            ]
+        },
+        YaraRule {
+            id: "BYARA-008", name: "Embedded Private Key Material", severity: .High
+            tags: ["attack.credential-access", "attack.t1552.004", "secret"]
+            description: "Contains PEM private key header marker (never prints key bytes)."
+            remediation: "Revoke and rotate the embedded private key and remove it from build artifacts."
+            require_format: "", min_matches: 1u64, min_entropy: 0.0, condition: "1 of them"
+            patterns: [
+                YaraPattern { id: "$$k1", kind: .Literal, raw: "-----BEGIN RSA PRIVATE KEY-----", nocase: false, wide: false, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$k2", kind: .Literal, raw: "-----BEGIN OPENSSH PRIVATE KEY-----", nocase: false, wide: false, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$k3", kind: .Literal, raw: "-----BEGIN EC PRIVATE KEY-----", nocase: false, wide: false, ascii: true, fullword: false, xor_scan: false },
+            ]
+        },
+        YaraRule {
+            id: "BYARA-009", name: "Suspicious PDF JavaScript or Launch Action", severity: .High
+            tags: ["attack.initial-access", "attack.t1566.001", "pdf"]
+            description: "PDF contains embedded /JavaScript, /OpenAction, or /Launch directives."
+            remediation: "Inspect PDF objects in an offline parser before opening in a viewer."
+            require_format: "pdf", min_matches: 2u64, min_entropy: 0.0, condition: "pdf and 2 of them"
+            patterns: [
+                YaraPattern { id: "$$p1", kind: .Literal, raw: "/JavaScript", nocase: false, wide: false, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$p2", kind: .Literal, raw: "/OpenAction", nocase: false, wide: false, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$p3", kind: .Literal, raw: "/Launch", nocase: false, wide: false, ascii: true, fullword: false, xor_scan: false },
+            ]
+        },
+        YaraRule {
+            id: "BYARA-010", name: "ELF LD_PRELOAD / Anti-Debug Rootkit Markers", severity: .High
+            tags: ["attack.persistence", "attack.t1574.006", "linux", "elf"]
+            description: "ELF binary references /etc/ld.so.preload, ptrace, or /proc/self/mem."
+            remediation: "Compare against package manager checksums and inspect loaded libraries."
+            require_format: "elf", min_matches: 2u64, min_entropy: 0.0, condition: "elf and 2 of them"
+            patterns: [
+                YaraPattern { id: "$$e1", kind: .Literal, raw: "/etc/ld.so.preload", nocase: false, wide: false, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$e2", kind: .Literal, raw: "/proc/self/mem", nocase: false, wide: false, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$e3", kind: .Literal, raw: "PTRACE_TRACEME", nocase: false, wide: false, ascii: true, fullword: false, xor_scan: false },
+            ]
+        },
+        YaraRule {
+            id: "BYARA-011", name: "XOR-Obfuscated Executable Header Hint", severity: .Medium
+            tags: ["attack.defense-evasion", "attack.t1027", "obfuscation"]
+            description: "Detects single-byte XOR-obfuscated 'This program cannot be run' PE stub."
+            remediation: "Recover XOR key and inspect decoded payload in an isolated environment."
+            require_format: "", min_matches: 1u64, min_entropy: 0.0, condition: "1 of them"
+            patterns: [
+                YaraPattern { id: "$$x1", kind: .Literal, raw: "This program cannot be run", nocase: false, wide: false, ascii: false, fullword: false, xor_scan: true },
+            ]
+        },
+        YaraRule {
+            id: "BYARA-012", name: "Suspicious Meterpreter / Reflective DLL Marker", severity: .Critical
+            tags: ["attack.command-and-control", "attack.t1071", "windows"]
+            description: "Contains reflective loader exports or standard Metasploit/Beacon marker strings."
+            remediation: "Isolate host and inspect outbound TLS JA4 fingerprints and memory artifacts."
+            require_format: "", min_matches: 1u64, min_entropy: 0.0, condition: "1 of them"
+            patterns: [
+                YaraPattern { id: "$$m1", kind: .Literal, raw: "ReflectiveLoader", nocase: false, wide: false, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$m2", kind: .Literal, raw: "metsrv.dll", nocase: true, wide: true, ascii: true, fullword: false, xor_scan: false },
+            ]
+        },
+        YaraRule {
+            id: "BYARA-013", name: "Suspicious Shell Reverse-Shell Pattern", severity: .High
+            tags: ["attack.execution", "attack.t1059.004", "linux"]
+            description: "Contains bash /dev/tcp reverse shell, nc -e, or python socket+pty spawn."
+            remediation: "Terminate unauthorized session and review SSH/cron/systemd persistence."
+            require_format: "", min_matches: 1u64, min_entropy: 0.0, condition: "1 of them"
+            patterns: [
+                YaraPattern { id: "$$s1", kind: .Literal, raw: "/dev/tcp/", nocase: false, wide: false, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$s2", kind: .Regex, raw: "nc\\s+.*-e\\s+/bin/(ba)?sh", nocase: false, wide: false, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$s3", kind: .Literal, raw: "pty.spawn(\"/bin/", nocase: false, wide: false, ascii: true, fullword: false, xor_scan: false },
+            ]
+        },
+        YaraRule {
+            id: "BYARA-014", name: "Suspicious Hex Shellcode NOP Sled / GetPC", severity: .Medium
+            tags: ["attack.execution", "attack.t1204", "shellcode"]
+            description: "Contains classic x86 NOP sled followed by call/pop or fs:[0x30] PEB lookup."
+            remediation: "Disassemble the matching offset inside an isolated sandbox."
+            require_format: "", min_matches: 1u64, min_entropy: 0.0, condition: "1 of them"
+            patterns: [
+                YaraPattern { id: "$$h1", kind: .Hex, raw: "90 90 90 90 90 90 90 90 E8 00 00 00 00", nocase: false, wide: false, ascii: false, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$h2", kind: .Hex, raw: "64 A1 30 00 00 00", nocase: false, wide: false, ascii: false, fullword: false, xor_scan: false },
+            ]
+        },
+        YaraRule {
+            id: "BYARA-015", name: "macOS Persistence LaunchAgent / Osascript Abuse", severity: .Medium
+            tags: ["attack.persistence", "attack.t1543.001", "macos"]
+            description: "References LaunchAgents/LaunchDaemons alongside osascript or curl execution."
+            remediation: "Audit ~/Library/LaunchAgents and /Library/LaunchDaemons plists."
+            require_format: "", min_matches: 2u64, min_entropy: 0.0, condition: "2 of them"
+            patterns: [
+                YaraPattern { id: "$$a1", kind: .Literal, raw: "LaunchAgents", nocase: false, wide: false, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$a2", kind: .Literal, raw: "osascript", nocase: true, wide: false, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$a3", kind: .Literal, raw: "RunAtLoad", nocase: false, wide: false, ascii: true, fullword: false, xor_scan: false },
+            ]
+        },
+        YaraRule {
+            id: "BYARA-016", name: "LOLBin Certutil / Bitsadmin / Mshta Reference", severity: .Medium
+            tags: ["attack.command-and-control", "attack.t1105", "windows"]
+            description: "Contains LOLBin remote-fetch command line patterns."
+            remediation: "Verify business justification and inspect target URLs/hashes."
+            require_format: "", min_matches: 1u64, min_entropy: 0.0, condition: "1 of them"
+            patterns: [
+                YaraPattern { id: "$$l1", kind: .Regex, raw: "certutil(\\.exe)?\\s+.*-(urlcache|decode)", nocase: true, wide: true, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$l2", kind: .Regex, raw: "mshta(\\.exe)?\\s+https?://", nocase: true, wide: true, ascii: true, fullword: false, xor_scan: false },
+            ]
+        },
+    ]
+}

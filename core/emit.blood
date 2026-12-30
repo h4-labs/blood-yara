@@ -1,0 +1,240 @@
+// Emitters for blood-yara: summary, json, sarif 2.1.0 (with properties.tags), csv (CWE-1236 safe), tags.
+
+fn hex_nib_u(v: u8) -> u8 {
+    let n = v & 0x0Fu8
+    if n < 10u8 { 48u8 + n } else { 55u8 + n }
+}
+
+pub fn push_json_str(mut out: std.bytes.Bytes, s: str) {
+    out.push_byte(34u8)
+    let b = std.bytes.of_str(s)
+    for i in 0u64..b.len() {
+        let ch = b[i]
+        match ch {
+            34u8 => out.push_str("\\\"")
+            92u8 => out.push_str("\\\\")
+            8u8 => out.push_str("\\b")
+            12u8 => out.push_str("\\f")
+            10u8 => out.push_str("\\n")
+            13u8 => out.push_str("\\r")
+            9u8 => out.push_str("\\t")
+            _ => {
+                if ch < 32u8 {
+                    out.push_str("\\u00")
+                    out.push_byte(hex_nib_u((ch >> 4u8) & 0x0Fu8))
+                    out.push_byte(hex_nib_u(ch & 0x0Fu8))
+                } else {
+                    out.push_byte(ch)
+                }
+            }
+        }
+    }
+    out.push_byte(34u8)
+}
+
+pub fn csv_safe_cell(s: str) -> str {
+    let needs_prefix = false
+    if s.len() > 0u64 {
+        let b = std.bytes.of_str(s)
+        loop (i: u64 = 0u64) {
+            if i >= b.len() { break }
+            let ch = b[i]
+            if ch == 61u8 || ch == 43u8 || ch == 45u8 || ch == 64u8 || ch == 9u8 || ch == 13u8 { needs_prefix = true; break }
+            if ch > 32u8 { break }
+            continue(i + 1u64)
+        }
+    }
+    let val = if needs_prefix { "'$s" } else { s }
+    let out = std.bytes.Bytes.with_capacity(val.len() + 4u64)
+    out.push_byte(34u8)
+    let vb = std.bytes.of_str(val)
+    for i in 0u64..vb.len() {
+        let ch = vb[i]
+        if ch == 34u8 { out.push_str("\"\"") }
+        else if ch == 10u8 || ch == 13u8 { out.push_byte(32u8) }
+        else { out.push_byte(ch) }
+    }
+    out.push_byte(34u8)
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+pub fn emit_summary(r: ScanReport) -> str {
+    let out = std.bytes.Bytes.with_capacity(1024u64)
+    out.push_str("blood-yara ${VERSION} | ${r.source_name}\n")
+    out.push_str("File: format=${file_format_str(r.meta.format)} arch=${r.meta.machine} size=${r.meta.size}B entropy=${r.meta.entropy} sha256_16=${r.meta.sha256_prefix} sections=${r.meta.section_count} (hi_ent=${r.meta.high_entropy_sections})\n")
+    out.push_str("Matches: ${r.matches.len()} (rules=${r.rules_loaded})\n")
+    for m in r.matches {
+        out.push_str("  [${severity_str(m.severity)}] ${m.rule_id} ${m.rule_name} (hits=${m.hits.len()})\n")
+        for h in m.hits {
+            out.push_str("    ${h.pattern_id} @${h.offset} (${h.modifier}): ${h.preview}\n")
+        }
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+pub fn emit_json(r: ScanReport) -> str {
+    let out = std.bytes.Bytes.with_capacity(2048u64)
+    out.push_str("{\"schema\":\"blood-yara-report/v1\",\"version\":")
+    push_json_str(mut out, VERSION)
+    out.push_str(",\"source\":")
+    push_json_str(mut out, r.source_name)
+    out.push_str(",\"meta\":{\"format\":")
+    push_json_str(mut out, file_format_str(r.meta.format))
+    out.push_str(",\"machine\":")
+    push_json_str(mut out, r.meta.machine)
+    out.push_str(",\"is_64bit\":${r.meta.is_64bit},\"size\":${r.meta.size},\"entropy\":${r.meta.entropy},\"sha256_16\":")
+    push_json_str(mut out, r.meta.sha256_prefix)
+    out.push_str(",\"sections\":${r.meta.section_count},\"high_entropy_sections\":${r.meta.high_entropy_sections}},\"rules_loaded\":${r.rules_loaded},\"matches\":[")
+    for i in 0u64..r.matches.len() {
+        if i > 0u64 { out.push_byte(44u8) }
+        let m = r.matches[i]
+        out.push_str("{\"rule_id\":")
+        push_json_str(mut out, m.rule_id)
+        out.push_str(",\"rule_name\":")
+        push_json_str(mut out, m.rule_name)
+        out.push_str(",\"severity\":")
+        push_json_str(mut out, severity_str(m.severity))
+        out.push_str(",\"tags\":[")
+        for ti in 0u64..m.tags.len() {
+            if ti > 0u64 { out.push_byte(44u8) }
+            push_json_str(mut out, m.tags[ti])
+        }
+        out.push_str("],\"hits\":[")
+        for hi in 0u64..m.hits.len() {
+            if hi > 0u64 { out.push_byte(44u8) }
+            let h = m.hits[hi]
+            out.push_str("{\"pattern\":")
+            push_json_str(mut out, h.pattern_id)
+            out.push_str(",\"offset\":${h.offset},\"modifier\":")
+            push_json_str(mut out, h.modifier)
+            out.push_str(",\"preview\":")
+            push_json_str(mut out, h.preview)
+            out.push_byte(125u8)
+        }
+        out.push_str("]}")
+    }
+    out.push_str("]}")
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+pub fn emit_sarif(r: ScanReport) -> str {
+    let out = std.bytes.Bytes.with_capacity(4096u64)
+    out.push_str("{\"$$schema\":\"https://json.schemastore.org/sarif-2.1.0.json\",\"version\":\"2.1.0\",\"runs\":[{\"tool\":{\"driver\":{\"name\":\"blood-yara\",\"version\":")
+    push_json_str(mut out, VERSION)
+    out.push_str(",\"rules\":[")
+    let brules = builtin_yara_rules()
+    for i in 0u64..brules.len() {
+        if i > 0u64 { out.push_byte(44u8) }
+        let d = brules[i]
+        out.push_str("{\"id\":")
+        push_json_str(mut out, d.id)
+        out.push_str(",\"name\":")
+        push_json_str(mut out, d.name)
+        out.push_str(",\"shortDescription\":{\"text\":")
+        push_json_str(mut out, d.name)
+        out.push_str("},\"fullDescription\":{\"text\":")
+        push_json_str(mut out, d.description)
+        out.push_str("},\"help\":{\"text\":")
+        push_json_str(mut out, d.remediation)
+        out.push_str("},\"properties\":{\"tags\":[")
+        for ti in 0u64..d.tags.len() {
+            if ti > 0u64 { out.push_byte(44u8) }
+            push_json_str(mut out, d.tags[ti])
+        }
+        out.push_str("]}}")
+    }
+    out.push_str("]}},\"results\":[")
+    for i in 0u64..r.matches.len() {
+        if i > 0u64 { out.push_byte(44u8) }
+        let m = r.matches[i]
+        let lvl = match m.severity { .Critical => "error", .High => "error", .Medium => "warning", _ => "note" }
+        let off = if m.hits.len() > 0u64 { m.hits[0].offset } else { 0u64 }
+        out.push_str("{\"ruleId\":")
+        push_json_str(mut out, m.rule_id)
+        out.push_str(",\"level\":")
+        push_json_str(mut out, lvl)
+        out.push_str(",\"message\":{\"text\":")
+        push_json_str(mut out, "${m.rule_name} (${m.hits.len()} pattern hits)")
+        out.push_str("},\"locations\":[{\"physicalLocation\":{\"artifactLocation\":{\"uri\":")
+        push_json_str(mut out, r.source_name)
+        out.push_str("},\"region\":{\"byteOffset\":${off}}}}],\"properties\":{\"tags\":[")
+        for ti in 0u64..m.tags.len() {
+            if ti > 0u64 { out.push_byte(44u8) }
+            push_json_str(mut out, m.tags[ti])
+        }
+        out.push_str("]}}")
+    }
+    out.push_str("]}]}")
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+pub fn emit_csv(r: ScanReport) -> str {
+    let out = std.bytes.Bytes.with_capacity(1024u64)
+    out.push_str("rule_id,rule_name,severity,pattern,offset,modifier,preview\n")
+    for m in r.matches {
+        for h in m.hits {
+            out.push_str("${csv_safe_cell(m.rule_id)},${csv_safe_cell(m.rule_name)},${csv_safe_cell(severity_str(m.severity))},${csv_safe_cell(h.pattern_id)},${h.offset},${csv_safe_cell(h.modifier)},${csv_safe_cell(h.preview)}\n")
+        }
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+pub fn emit_rules_json() -> str {
+    let br = builtin_yara_rules()
+    let out = std.bytes.Bytes.with_capacity(2048u64)
+    out.push_str("{\"rules\":[")
+    for i in 0u64..br.len() {
+        if i > 0u64 { out.push_byte(44u8) }
+        let d = br[i]
+        out.push_str("{\"id\":")
+        push_json_str(mut out, d.id)
+        out.push_str(",\"name\":")
+        push_json_str(mut out, d.name)
+        out.push_str(",\"severity\":")
+        push_json_str(mut out, severity_str(d.severity))
+        out.push_str(",\"tags\":[")
+        for ti in 0u64..d.tags.len() {
+            if ti > 0u64 { out.push_byte(44u8) }
+            push_json_str(mut out, d.tags[ti])
+        }
+        out.push_str("]}")
+    }
+    out.push_str("]}")
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+pub fn emit_tags_summary(as_json: bool) -> str {
+    let seed = std.bytes.of_str("blood-yara-tags").view_of()
+    let key = std.crypto.SipKey.from_bytes([seed[0], seed[1], seed[2], seed[3], seed[4], seed[5], seed[6], seed[7], 0x5Au8, 0x3Cu8, 0x9Eu8, 0x17u8, 0xC2u8, 0xB2u8, 0xAEu8, 0x3Du8])
+    let counts: std.SecureMap<str, u64> = std.SecureMap.with_key(key)
+    let order: Vec<str> = []
+    for r in builtin_yara_rules() {
+        for tg in r.tags {
+            let k = std.text.ascii_lower_str(tg)
+            let cur_opt: Option<u64> = try { .Some(counts.get(k.clone())?) } catch { std.NotFound { .. } => .None }
+            match cur_opt {
+                .Some(c) => { let _ = counts.insert(k, c + 1u64) }
+                .None => { let _ = counts.insert(k.clone(), 1u64); order.push(k) }
+            }
+        }
+    }
+    let out = std.bytes.Bytes.with_capacity(1024u64)
+    if as_json {
+        out.push_str("{\"tags\":[")
+        for i in 0u64..order.len() {
+            if i > 0u64 { out.push_byte(44u8) }
+            let k = order[i]
+            let c = try { counts.get(k.clone())? } catch { std.NotFound { .. } => 0u64 }
+            out.push_str("{\"tag\":")
+            push_json_str(mut out, k)
+            out.push_str(",\"rules\":${c}}")
+        }
+        out.push_str("]}")
+    } else {
+        for k in order {
+            let c = try { counts.get(k.clone())? } catch { std.NotFound { .. } => 0u64 }
+            out.push_str("${k}: ${c} rule(s)\n")
+        }
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}

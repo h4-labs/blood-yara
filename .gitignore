@@ -1,0 +1,8 @@
+blood-yara
+web/blood-yara.wasm
+*.wasm
+.blood/
+target/
+__pycache__/
+*.pyc
+.DS_Store

@@ -1,0 +1,23 @@
+// Freestanding zero-import WebAssembly entrypoint for blood-yara (caps: []).
+
+@export("byara_scan")
+pub fn byara_scan(input: [u8], filename: [u8], fmt: [u8], mut out_buf: [u8]) -> i32 {
+    let fname = if filename.len() == 0u64 { "sample.bin" } else { std.text.from_utf8_lossy(filename) }
+    let fmt_s = if fmt.len() == 0u64 { "json" } else { std.text.from_utf8_lossy(fmt) }
+    let result = if fmt_s == "rules" {
+        emit_rules_json()
+    } else if fmt_s == "tags" {
+        emit_tags_summary(true)
+    } else {
+        scan_yara_single(input, fname, fmt_s)
+    }
+    let rbytes = std.bytes.of_str(result)
+    let n = rbytes.len()
+    if n > out_buf.len() {
+        return -(n.to_i32())
+    }
+    for i in 0u64..n {
+        out_buf[i] = rbytes[i]
+    }
+    n.to_i32()
+}

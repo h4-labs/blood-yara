@@ -1,0 +1,210 @@
+// Pure-Blood YARA hex-pattern matcher & string modifiers (ascii, wide, nocase, fullword, xor)
+// (deps: [], caps: []). Bounded jump ranges prevent catastrophic backtracking.
+
+pub const MAX_HEX_TOKENS: u64 = 128u64
+pub const MAX_HEX_JUMP: u64 = 256u64
+
+@derive(Copy, Eq)
+pub enum HexTokKind {
+    ByteMask
+    Jump
+}
+
+@derive(Copy)
+pub struct HexToken {
+    pub kind: HexTokKind
+    pub val: u8
+    pub mask: u8
+    pub min_j: u64
+    pub max_j: u64
+}
+
+fn hex_val(b: u8) -> i32 {
+    if b >= 48u8 && b <= 57u8 { (b - 48u8).to_i32() }
+    else if b >= 65u8 && b <= 70u8 { (b - 65u8).to_i32() + 10i32 }
+    else if b >= 97u8 && b <= 102u8 { (b - 97u8).to_i32() + 10i32 }
+    else { -1i32 }
+}
+
+pub fn parse_hex_pattern(raw: str) -> Result<Vec<HexToken>, str> {
+    let s = raw.trim()
+    let bs = std.bytes.of_str(s)
+    let toks: Vec<HexToken> = []
+    let i: u64 = 0u64
+    loop {
+        if i >= bs.len() { break }
+        let ch = bs[i]
+        if ch == 32u8 || ch == 9u8 || ch == 10u8 || ch == 13u8 || ch == 123u8 || ch == 125u8 {
+            i += 1u64
+            continue
+        }
+        if toks.len() >= MAX_HEX_TOKENS {
+            return .Err("hex pattern exceeds MAX_HEX_TOKENS")
+        }
+        if ch == 91u8 { // [min-max] or [n]
+            let j = i + 1u64
+            loop {
+                if j >= bs.len() || bs[j] == 93u8 { break }
+                j += 1u64
+            }
+            if j >= bs.len() { return .Err("unclosed hex jump '['") }
+            let spec = s[(i + 1u64)..j].trim()
+            let parts = spec.split("-")
+            let mn: u64 = 0u64
+            let mx: u64 = 0u64
+            if parts.len() == 1u64 {
+                mn = try { std.num.parse_u64(parts[0].trim())? } catch { std.Malformed { .. } => return .Err("bad jump"), std.Overflow { .. } => return .Err("jump overflow") }
+                mx = mn
+            } else if parts.len() == 2u64 {
+                mn = if parts[0].trim().len() > 0u64 {
+                    try { std.num.parse_u64(parts[0].trim())? } catch { std.Malformed { .. } => return .Err("bad jump"), std.Overflow { .. } => return .Err("jump overflow") }
+                } else { 0u64 }
+                mx = if parts[1].trim().len() > 0u64 {
+                    try { std.num.parse_u64(parts[1].trim())? } catch { std.Malformed { .. } => return .Err("bad jump"), std.Overflow { .. } => return .Err("jump overflow") }
+                } else { MAX_HEX_JUMP }
+            } else {
+                return .Err("invalid hex jump range")
+            }
+            if mx > MAX_HEX_JUMP || mn > mx {
+                return .Err("hex jump out of bounds (max 256)")
+            }
+            toks.push(HexToken { kind: .Jump, val: 0u8, mask: 0u8, min_j: mn, max_j: mx })
+            i = j + 1u64
+            continue
+        }
+        if i + 1u64 >= bs.len() {
+            return .Err("odd hex nibble")
+        }
+        let hi_b = bs[i]
+        let lo_b = bs[i + 1u64]
+        let mask: u8 = 0u8
+        let val: u8 = 0u8
+        if hi_b != 63u8 { // '?'
+            let hv = hex_val(hi_b)
+            if hv < 0i32 { return .Err("invalid hex digit") }
+            mask = mask | 0xF0u8
+            val = val | ((hv.to_u8()) << 4u8)
+        }
+        if lo_b != 63u8 {
+            let lv = hex_val(lo_b)
+            if lv < 0i32 { return .Err("invalid hex digit") }
+            mask = mask | 0x0Fu8
+            val = val | lv.to_u8()
+        }
+        toks.push(HexToken { kind: .ByteMask, val: val, mask: mask, min_j: 0u64, max_j: 0u64 })
+        i += 2u64
+    }
+    if toks.len() == 0u64 {
+        return .Err("empty hex pattern")
+    }
+    .Ok(toks)
+}
+
+fn hex_match_from(data: [u8], toks: [HexToken], pos: u64, tidx: u64, budget: u64) -> (bool, u64) {
+    let rem = budget
+    if rem == 0u64 { return (false, 0u64) }
+    rem -= 1u64
+    if tidx >= toks.len() { return (true, rem) }
+    let t = toks[tidx]
+    match t.kind {
+        .ByteMask => {
+            if pos >= data.len() { return (false, rem) }
+            if (data[pos] & t.mask) != t.val { return (false, rem) }
+            hex_match_from(data, toks, pos + 1u64, tidx + 1u64, rem)
+        }
+        .Jump => {
+            let j = t.min_j
+            loop {
+                if j > t.max_j || pos + j > data.len() || rem == 0u64 { break }
+                let (ok, r2) = hex_match_from(data, toks, pos + j, tidx + 1u64, rem)
+                rem = r2
+                if ok { return (true, rem) }
+                j += 1u64
+            }
+            (false, rem)
+        }
+    }
+}
+
+pub fn find_hex_pattern(data: [u8], raw: str) -> Option<u64> {
+    let toks = match parse_hex_pattern(raw) {
+        .Ok(t) => t
+        .Err(_) => return .None
+    }
+    if toks.len() == 0u64 { return .None }
+    let first = toks[0]
+    let step_budget: u64 = 4096u64
+    for pos in 0u64..data.len() {
+        if first.kind == .ByteMask && (data[pos] & first.mask) != first.val {
+            continue
+        }
+        let (ok, _) = hex_match_from(data, toks.view_of(), pos, 0u64, step_budget)
+        if ok { return .Some(pos) }
+    }
+    .None
+}
+
+fn lower_u8(b: u8) -> u8 {
+    if b >= 65u8 && b <= 90u8 { b + 32u8 } else { b }
+}
+
+fn is_word_byte(b: u8) -> bool {
+    (b >= 48u8 && b <= 57u8) || (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || b == 95u8
+}
+
+fn check_fullword(data: [u8], start: u64, mlen: u64) -> bool {
+    if start > 0u64 && is_word_byte(data[start - 1u64]) { return false }
+    if start + mlen < data.len() && is_word_byte(data[start + mlen]) { return false }
+    true
+}
+
+pub fn find_literal_pattern(data: [u8], pat: YaraPattern) -> Option<(u64, str)> {
+    let nb = std.bytes.of_str(pat.raw)
+    if nb.len() == 0u64 || data.len() == 0u64 { return .None }
+    let nlen = nb.len()
+
+    // ASCII pass
+    if pat.ascii && nlen <= data.len() {
+        let limit = data.len() - nlen + 1u64
+        for i in 0u64..limit {
+            let ok = for j in 0u64..nlen {
+                let db = if pat.nocase { lower_u8(data[i + j]) } else { data[i + j] }
+                let pb = if pat.nocase { lower_u8(nb[j]) } else { nb[j] }
+                if db != pb { break false }
+            } else { true }
+            if ok && (!pat.fullword || check_fullword(data, i, nlen)) {
+                return .Some((i, if pat.nocase { "ascii,nocase" } else { "ascii" }))
+            }
+        }
+    }
+
+    // Wide (UTF-16LE) pass
+    if pat.wide && nlen * 2u64 <= data.len() {
+        let wlen = nlen * 2u64
+        let limit = data.len() - wlen + 1u64
+        for i in 0u64..limit {
+            let ok = for j in 0u64..nlen {
+                if data[i + j * 2u64 + 1u64] != 0u8 { break false }
+                let db = if pat.nocase { lower_u8(data[i + j * 2u64]) } else { data[i + j * 2u64] }
+                let pb = if pat.nocase { lower_u8(nb[j]) } else { nb[j] }
+                if db != pb { break false }
+            } else { true }
+            if ok { return .Some((i, "wide")) }
+        }
+    }
+
+    // Single-byte XOR brute scan (0x01..0xFF) for obfuscated strings
+    if pat.xor_scan && nlen >= 4u64 && nlen <= data.len() {
+        let limit = data.len() - nlen + 1u64
+        let scan_lim = if limit > 65536u64 { 65536u64 } else { limit }
+        for i in 0u64..scan_lim {
+            let k = data[i] ^ nb[0]
+            if k == 0u8 { continue }
+            let ok = for j in 1u64..nlen {
+                if (data[i + j] ^ k) != nb[j] { break false }
+            } else { true }
+            if ok { return .Some((i, "xor")) }
+        }
+    }
+    .None
+}

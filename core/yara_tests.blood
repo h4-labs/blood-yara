@@ -1,0 +1,189 @@
+// Unit + property/fuzz tests for blood-yara (deps: [], caps: [], test_caps: []).
+
+fn mk_pe_with_tail(tail: str) -> std.bytes.Bytes {
+    let b = std.bytes.Bytes.with_capacity(512u64)
+    b.push_byte(0x4Du8); b.push_byte(0x5Au8)
+    for _ in 0u64..58u64 { b.push_byte(0u8) }
+    b.push_byte(0x40u8); b.push_byte(0u8); b.push_byte(0u8); b.push_byte(0u8)
+    // PE header at 0x40
+    b.push_byte(0x50u8); b.push_byte(0x45u8); b.push_byte(0u8); b.push_byte(0u8)
+    b.push_byte(0x64u8); b.push_byte(0x86u8) // AMD64
+    b.push_byte(1u8); b.push_byte(0u8) // 1 section
+    for _ in 0u64..12u64 { b.push_byte(0u8) }
+    b.push_byte(0xF0u8); b.push_byte(0u8) // opt header size = 240
+    b.push_byte(0x22u8); b.push_byte(0x00u8) // characteristics
+    for _ in 0u64..240u64 { b.push_byte(0u8) }
+    // 1 section header (40 bytes)
+    b.push_str(".text")
+    for _ in 0u64..35u64 { b.push_byte(0u8) }
+    b.push_str(tail)
+    b
+}
+
+fn has_rule(r: ScanReport, rid: str) -> bool {
+    for m in r.matches {
+        if m.rule_id == rid { break true }
+    } else { false }
+}
+
+test "hex_pattern_wildcards_nibbles_and_jumps" {
+    let buf: Vec<u8> = [0x4Du8, 0x5Au8, 0x90u8, 0x11u8, 0x22u8, 0x50u8, 0x45u8, 0x00u8, 0x00u8]
+    match find_hex_pattern(buf.view_of(), "4D 5? [1-5] 50 45 ?? 00") {
+        .Some(off) => assert(off == 0u64)
+        .None => assert(false)
+    }
+    match parse_hex_pattern("4D [0-999] 50") {
+        .Ok(_) => assert(false)
+        .Err(_) => assert(true)
+    }
+    match parse_hex_pattern("4D [10-2] 50") {
+        .Ok(_) => assert(false)
+        .Err(_) => assert(true)
+    }
+}
+
+test "literal_modifiers_wide_nocase_fullword_xor" {
+    let wide_bs = std.bytes.Bytes.new()
+    let s = std.bytes.of_str("DownloadString")
+    for i in 0u64..s.len() {
+        wide_bs.push_byte(s[i])
+        wide_bs.push_byte(0u8)
+    }
+    let pw = YaraPattern { id: "$$w", kind: .Literal, raw: "downloadstring", nocase: true, wide: true, ascii: false, fullword: false, xor_scan: false }
+    match find_literal_pattern(wide_bs.view_of(), pw) {
+        .Some((_, md)) => assert(md == "wide")
+        .None => assert(false)
+    }
+
+    let fw_bad = std.bytes.of_str("xevilx")
+    let fw_ok = std.bytes.of_str(" evil ")
+    let pf = YaraPattern { id: "$$f", kind: .Literal, raw: "evil", nocase: false, wide: false, ascii: true, fullword: true, xor_scan: false }
+    match find_literal_pattern(fw_bad.view_of(), pf) {
+        .Some(_) => assert(false)
+        .None => assert(true)
+    }
+    match find_literal_pattern(fw_ok.view_of(), pf) {
+        .Some((off, _)) => assert(off == 1u64)
+        .None => assert(false)
+    }
+
+    let msg = std.bytes.of_str("This program cannot be run")
+    let xored = std.bytes.Bytes.with_capacity(msg.len())
+    for i in 0u64..msg.len() { xored.push_byte(msg[i] ^ 0x5Au8) }
+    let rep = scan_bytes_with_rules(xored.view_of(), "x.bin", [])
+    assert(has_rule(rep, "BYARA-011"))
+}
+
+test "regex_nfa_matching_and_redos_immunity" {
+    let sample = std.bytes.of_str("prefix vssadmin.exe delete shadows /all /quiet")
+    let rep = scan_bytes_with_rules(sample.view_of(), "ransom.bat", [])
+    assert(has_rule(rep, "BYARA-007"))
+    for m in rep.matches {
+        if m.rule_id == "BYARA-007" {
+            assert(m.hits[0].offset == 7u64)
+        }
+    }
+
+    let sc: Vec<u8> = [1u8, 2u8, 3u8, 4u8, 0x90u8, 0x90u8, 0x90u8, 0x90u8, 0x90u8, 0x90u8, 0x90u8, 0x90u8, 0xE8u8, 0u8, 0u8, 0u8, 0u8]
+    let rep_sc = scan_bytes_with_rules(sc.view_of(), "sc.bin", [])
+    assert(has_rule(rep_sc, "BYARA-014"))
+    for m in rep_sc.matches {
+        if m.rule_id == "BYARA-014" {
+            assert(m.hits[0].offset == 4u64)
+        }
+    }
+
+    // Classic backtracking bomb must terminate immediately in linear NFA
+    let bomb = std.bytes.Bytes.with_capacity(80u64)
+    for _ in 0u64..64u64 { bomb.push_byte(97u8) }
+    match yara_regex_find("(a+)+b", bomb.view_of(), true) {
+        .Some(_) => assert(false)
+        .None => assert(true)
+    }
+}
+
+test "builtin_pe_pdf_elf_secret_redaction_and_webshell" {
+    let pe = mk_pe_with_tail("VirtualAllocEx WriteProcessMemory CreateRemoteThread ReflectiveLoader")
+    let rep_pe = scan_bytes_with_rules(pe.view_of(), "inj.exe", [])
+    assert(rep_pe.meta.format == .Pe)
+    assert(rep_pe.meta.is_64bit)
+    assert(has_rule(rep_pe, "BYARA-001"))
+    assert(has_rule(rep_pe, "BYARA-012"))
+
+    let pdf = std.bytes.of_str("%PDF-1.7\n1 0 obj << /OpenAction 2 0 R /JavaScript (app.alert(1)) >> endobj")
+    let rep_pdf = scan_bytes_with_rules(pdf.view_of(), "doc.pdf", [])
+    assert(rep_pdf.meta.format == .Pdf)
+    assert(has_rule(rep_pdf, "BYARA-009"))
+
+    let elf = std.bytes.Bytes.new()
+    elf.push_byte(0x7Fu8); elf.push_str("ELF"); elf.push_byte(2u8); elf.push_byte(1u8)
+    for _ in 0u64..12u64 { elf.push_byte(0u8) }
+    elf.push_byte(0x3Eu8); elf.push_byte(0u8)
+    elf.push_str("/etc/ld.so.preload /proc/self/mem")
+    let rep_elf = scan_bytes_with_rules(elf.view_of(), "rootkit.so", [])
+    assert(rep_elf.meta.format == .Elf)
+    assert(has_rule(rep_elf, "BYARA-010"))
+
+    let secret = std.bytes.of_str("-----BEGIN RSA PRIVATE KEY-----\nMIIEpAIBAAKCAQEASECRETBYTES")
+    let rep_sec = scan_bytes_with_rules(secret.view_of(), "id_rsa", [])
+    assert(has_rule(rep_sec, "BYARA-008"))
+    for m in rep_sec.matches {
+        if m.rule_id == "BYARA-008" {
+            assert(m.hits[0].preview == "[REDACTED]")
+        }
+    }
+
+    let ws = std.bytes.of_str("<?php eval(base64_decode($$_POST['x'])); ?>")
+    let rep_ws = scan_bytes_with_rules(ws.view_of(), "shell.php", [])
+    assert(has_rule(rep_ws, "BYARA-006"))
+}
+
+test "custom_yara_parser_and_emitters" {
+    let custom_src = "rule CustomDemo : c2 custom_tag {\nmeta:\n  id = \"C-100\"\n  severity = \"high\"\n  description = \"Custom marker\"\nstrings:\n  $$a = \"beacon_alpha\" nocase\n  $$h = { DE AD [0-4] BE EF }\ncondition:\n  all of them\n}"
+    let extra = parse_yara_rules(custom_src)
+    assert(extra.len() == 1u64)
+    assert(extra[0].id == "C-100")
+    assert(extra[0].min_matches == 2u64)
+
+    let data = std.bytes.Bytes.new()
+    data.push_str("BEACON_ALPHA")
+    data.push_byte(0xDEu8); data.push_byte(0xADu8); data.push_byte(0x11u8); data.push_byte(0xBEu8); data.push_byte(0xEFu8)
+    let rep = scan_bytes_with_rules(data.view_of(), "payload.bin", extra.view_of())
+    assert(has_rule(rep, "C-100"))
+
+    let sarif = emit_sarif(rep)
+    assert(sarif.contains("\"$$schema\":\"https://json.schemastore.org/sarif-2.1.0.json\""))
+    assert(sarif.contains("\"properties\":{\"tags\":["))
+    assert(sarif.contains("\"custom_tag\""))
+
+    assert(csv_safe_cell("=CMD|' /C calc'!A0").starts_with("\"'="))
+    let tags_j = emit_tags_summary(true)
+    assert(tags_j.contains("\"attack.t1055\""))
+}
+
+test "formal_models_and_mutants" {
+    let r1 = check_hex_jump_bounds(true)
+    let m1 = check_hex_jump_bounds(false)
+    assert(!r1.violated && m1.violated)
+    let r2 = check_regex_state_cap(true)
+    let m2 = check_regex_state_cap(false)
+    assert(!r2.violated && m2.violated)
+    let r3 = check_section_bounds_model(true)
+    let m3 = check_section_bounds_model(false)
+    assert(!r3.violated && m3.violated)
+}
+
+test "fuzz_adversarial_bytes_never_panic" (seed: u64, mut random: std.Tape) {
+    let n = random.pick(160u64)
+    let buf = std.bytes.Bytes.with_capacity(n)
+    for _ in 0u64..n {
+        buf.push_byte(random.pick(256u64).to_u8())
+    }
+    let _ = seed
+    let rep = scan_bytes_with_rules(buf.view_of(), "fuzz.bin", [])
+    assert(rep.rules_loaded == 16u64)
+    let _ = emit_json(rep)
+    let txt = std.text.from_utf8_lossy(buf.view_of())
+    let _ = parse_hex_pattern(txt)
+    let _ = parse_yara_rules(txt)
+}

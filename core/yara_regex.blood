@@ -1,0 +1,283 @@
+// Pure-Blood linear-time Thompson NFA regex engine for blood-yara (deps: [], caps: []).
+// Guaranteed O(states * input_len) — immune to CWE-1333 ReDoS.
+
+const YR_MAX_PAT: u64 = 512u64
+const YR_MAX_STATES: u64 = 256u64
+const YR_MAX_INPUT: u64 = 131072u64
+const YR_NO_STATE: i32 = -1i32
+
+@derive(Copy, Eq)
+enum YrKind { Lit, Any, Space, Digit, Word, Split, Start, End, Match }
+
+@derive(Copy)
+struct YrState { kind: YrKind, val: u8, out1: i32, out2: i32 }
+
+struct YrProg { states: Vec<YrState>, start: i32, anchored: bool, cs: bool, ok: bool }
+struct YrFrag { start: i32, patches: Vec<i32> }
+struct YrComp { pat: Vec<u8>, pos: u64, depth: u64, prog: YrProg }
+
+fn yr_low(b: u8) -> u8 { if b >= 65u8 && b <= 90u8 { b + 32u8 } else { b } }
+
+fn yr_add(mut c: YrComp, move st: YrState) -> i32 {
+    if c.prog.states.len() >= YR_MAX_STATES { c.prog.ok = false; return YR_NO_STATE }
+    let idx = c.prog.states.len().to_i32()
+    c.prog.states.push(move st)
+    idx
+}
+
+fn yr_patch(mut c: YrComp, ps: [i32], tgt: i32) {
+    for p in ps {
+        if p < 0i32 { continue }
+        let si = (p / 2i32).to_u64()
+        if si < c.prog.states.len() {
+            if (p % 2i32) != 0i32 { c.prog.states[si].out2 = tgt } else { c.prog.states[si].out1 = tgt }
+        }
+    }
+}
+
+fn yr_atom(mut c: YrComp) -> Option<YrFrag> {
+    if !c.prog.ok || c.pos >= c.pat.len() { return .None }
+    let b = c.pat[c.pos]
+    if b == 124u8 || b == 41u8 { return .None }
+    if b == 40u8 {
+        if c.depth >= 16u64 { c.prog.ok = false; return .None }
+        c.pos += 1u64; c.depth += 1u64
+        let inner = yr_alt(mut c)
+        c.depth -= 1u64
+        if !c.prog.ok || c.pos >= c.pat.len() || c.pat[c.pos] != 41u8 { c.prog.ok = false; return .None }
+        c.pos += 1u64
+        return inner
+    }
+    if b == 94u8 { c.pos += 1u64; let s = yr_add(mut c, YrState { kind: .Start, val: 0u8, out1: YR_NO_STATE, out2: YR_NO_STATE }); if !c.prog.ok { return .None }; return .Some(YrFrag { start: s, patches: [s * 2i32] }) }
+    if b == 36u8 { c.pos += 1u64; let s = yr_add(mut c, YrState { kind: .End, val: 0u8, out1: YR_NO_STATE, out2: YR_NO_STATE }); if !c.prog.ok { return .None }; return .Some(YrFrag { start: s, patches: [s * 2i32] }) }
+    if b == 46u8 { c.pos += 1u64; let s = yr_add(mut c, YrState { kind: .Any, val: 0u8, out1: YR_NO_STATE, out2: YR_NO_STATE }); if !c.prog.ok { return .None }; return .Some(YrFrag { start: s, patches: [s * 2i32] }) }
+    if b == 92u8 && c.pos + 1u64 < c.pat.len() {
+        let e = c.pat[c.pos + 1u64]
+        c.pos += 2u64
+        let k: YrKind = match e {
+            115u8 => .Space
+            100u8 => .Digit
+            119u8 => .Word
+            _ => .Lit
+        }
+        if k != .Lit {
+            let s = yr_add(mut c, YrState { kind: k, val: 0u8, out1: YR_NO_STATE, out2: YR_NO_STATE })
+            if !c.prog.ok { return .None }
+            return .Some(YrFrag { start: s, patches: [s * 2i32] })
+        }
+        let v = if c.prog.cs { e } else { yr_low(e) }
+        let s = yr_add(mut c, YrState { kind: .Lit, val: v, out1: YR_NO_STATE, out2: YR_NO_STATE })
+        if !c.prog.ok { return .None }
+        return .Some(YrFrag { start: s, patches: [s * 2i32] })
+    }
+    c.pos += 1u64
+    let v = if c.prog.cs { b } else { yr_low(b) }
+    let s = yr_add(mut c, YrState { kind: .Lit, val: v, out1: YR_NO_STATE, out2: YR_NO_STATE })
+    if !c.prog.ok { return .None }
+    .Some(YrFrag { start: s, patches: [s * 2i32] })
+}
+
+fn yr_quant(mut c: YrComp) -> Option<YrFrag> {
+    let f = match yr_atom(mut c) { .Some(x) => x, .None => return .None }
+    loop {
+        if !c.prog.ok || c.pos >= c.pat.len() { break }
+        let q = c.pat[c.pos]
+        if q == 63u8 {
+            c.pos += 1u64
+            let s = yr_add(mut c, YrState { kind: .Split, val: 0u8, out1: f.start, out2: YR_NO_STATE })
+            if !c.prog.ok { return .None }
+            let ps = f.patches; ps.push(s * 2i32 + 1i32)
+            f = YrFrag { start: s, patches: ps }
+        } else if q == 42u8 {
+            c.pos += 1u64
+            let s = yr_add(mut c, YrState { kind: .Split, val: 0u8, out1: f.start, out2: YR_NO_STATE })
+            if !c.prog.ok { return .None }
+            yr_patch(mut c, f.patches.view_of(), s)
+            f = YrFrag { start: s, patches: [s * 2i32 + 1i32] }
+        } else if q == 43u8 {
+            c.pos += 1u64
+            let s = yr_add(mut c, YrState { kind: .Split, val: 0u8, out1: f.start, out2: YR_NO_STATE })
+            if !c.prog.ok { return .None }
+            yr_patch(mut c, f.patches.view_of(), s)
+            f = YrFrag { start: f.start, patches: [s * 2i32 + 1i32] }
+        } else { break }
+    }
+    .Some(f)
+}
+
+fn yr_seq(mut c: YrComp) -> Option<YrFrag> {
+    let acc: Option<YrFrag> = .None
+    loop {
+        if !c.prog.ok || c.pos >= c.pat.len() || c.pat[c.pos] == 124u8 || c.pat[c.pos] == 41u8 { break }
+        match yr_quant(mut c) {
+            .Some(nf) => {
+                acc = match acc {
+                    .Some(prev) => { yr_patch(mut c, prev.patches.view_of(), nf.start); .Some(YrFrag { start: prev.start, patches: nf.patches }) }
+                    .None => .Some(nf)
+                }
+            }
+            .None => break
+        }
+    }
+    acc
+}
+
+fn yr_alt(mut c: YrComp) -> Option<YrFrag> {
+    let left = match yr_seq(mut c) { .Some(f) => f, .None => return .None }
+    loop {
+        if !c.prog.ok || c.pos >= c.pat.len() || c.pat[c.pos] != 124u8 { break }
+        c.pos += 1u64
+        let right = match yr_seq(mut c) { .Some(f) => f, .None => { c.prog.ok = false; return .None } }
+        let s = yr_add(mut c, YrState { kind: .Split, val: 0u8, out1: left.start, out2: right.start })
+        if !c.prog.ok { return .None }
+        let merged = left.patches
+        for p in right.patches { merged.push(p) }
+        left = YrFrag { start: s, patches: merged }
+    }
+    .Some(left)
+}
+
+fn yr_eps_start(prog: YrProg, sid: i32, origin: u64, pos: u64, n: u64, mut list: Vec<i32>, mut seen: Vec<u32>, mut origins: Vec<u64>, gen: u32) -> Option<u64> {
+    let st: Vec<i32> = [sid]
+    let st_o: Vec<u64> = [origin]
+    let has_hit = false
+    let best_orig: u64 = 0u64
+    loop {
+        if st.len() == 0u64 { break }
+        let top = st.len() - 1u64
+        let cur = st[top]
+        let cur_o = st_o[top]
+        st.truncate(top)
+        st_o.truncate(top)
+        if cur < 0i32 { continue }
+        let idx = cur.to_u64()
+        if idx >= prog.states.len() { continue }
+        if seen[idx] == gen {
+            if cur_o < origins[idx] {
+                origins[idx] = cur_o
+            } else {
+                continue
+            }
+        } else {
+            let was_seen = false
+            seen[idx] = gen
+            origins[idx] = cur_o
+            let node = prog.states[idx]
+            match node.kind {
+                .Split => {
+                    if node.out1 >= 0i32 { st.push(node.out1); st_o.push(cur_o) }
+                    if node.out2 >= 0i32 { st.push(node.out2); st_o.push(cur_o) }
+                }
+                .Start => { if pos == 0u64 && node.out1 >= 0i32 { st.push(node.out1); st_o.push(cur_o) } }
+                .End => { if pos == n && node.out1 >= 0i32 { st.push(node.out1); st_o.push(cur_o) } }
+                .Match => {
+                    if !has_hit || cur_o < best_orig {
+                        has_hit = true
+                        best_orig = cur_o
+                    }
+                }
+                _ => {
+                    if !was_seen { list.push(cur) }
+                }
+            }
+            continue
+        }
+        // State was already in `list` for this generation, propagate improved earlier origin.
+        let node = prog.states[idx]
+        match node.kind {
+            .Split => {
+                if node.out1 >= 0i32 { st.push(node.out1); st_o.push(cur_o) }
+                if node.out2 >= 0i32 { st.push(node.out2); st_o.push(cur_o) }
+            }
+            .Start => { if pos == 0u64 && node.out1 >= 0i32 { st.push(node.out1); st_o.push(cur_o) } }
+            .End => { if pos == n && node.out1 >= 0i32 { st.push(node.out1); st_o.push(cur_o) } }
+            .Match => {
+                if !has_hit || cur_o < best_orig {
+                    has_hit = true
+                    best_orig = cur_o
+                }
+            }
+            _ => {}
+        }
+    }
+    if has_hit { .Some(best_orig) } else { .None }
+}
+
+pub fn yara_regex_find(pattern: str, data: [u8], case_sensitive: bool) -> Option<u64> {
+    let pb = std.bytes.of_str(pattern)
+    if pb.len() == 0u64 || pb.len() > YR_MAX_PAT { return .None }
+    let pv: Vec<u8> = []
+    for i in 0u64..pb.len() { pv.push(pb[i]) }
+    let anchored = pv[0] == 94u8
+    let comp = YrComp { pat: pv, pos: 0u64, depth: 0u64, prog: YrProg { states: [], start: YR_NO_STATE, anchored: anchored, cs: case_sensitive, ok: true } }
+    let frag = match yr_alt(mut comp) { .Some(f) => f, .None => return .None }
+    if !comp.prog.ok || comp.pos != comp.pat.len() { return .None }
+    let m = yr_add(mut comp, YrState { kind: .Match, val: 0u8, out1: YR_NO_STATE, out2: YR_NO_STATE })
+    if !comp.prog.ok { return .None }
+    yr_patch(mut comp, frag.patches.view_of(), m)
+    comp.prog.start = frag.start
+
+    let n = if data.len() > YR_MAX_INPUT { YR_MAX_INPUT } else { data.len() }
+    let nstates = comp.prog.states.len()
+    let seen = Vec.filled<u32>(nstates, 0u32)
+    let cur_orig = Vec.filled<u64>(nstates, 0u64)
+    let nxt_orig = Vec.filled<u64>(nstates, 0u64)
+    let gen: u32 = 1u32
+    let cur: Vec<i32> = []
+    let nxt: Vec<i32> = []
+    match yr_eps_start(comp.prog, comp.prog.start, 0u64, 0u64, n, mut cur, mut seen, mut cur_orig, gen) {
+        .Some(o) => return .Some(o)
+        .None => {}
+    }
+    let has_best = false
+    let best_start: u64 = 0u64
+    for i in 0u64..n {
+        let ch = if comp.prog.cs { data[i] } else { yr_low(data[i]) }
+        gen += 1u32
+        nxt.clear()
+        for sid in cur {
+            let si = sid.to_u64()
+            let orig = cur_orig[si]
+            if has_best && orig >= best_start { continue }
+            let nd = comp.prog.states[si]
+            let ok = match nd.kind {
+                .Lit => ch == nd.val
+                .Any => ch != 10u8
+                .Space => ch == 32u8 || ch == 9u8 || ch == 10u8 || ch == 13u8
+                .Digit => ch >= 48u8 && ch <= 57u8
+                .Word => (ch >= 48u8 && ch <= 57u8) || (ch >= 65u8 && ch <= 90u8) || (ch >= 97u8 && ch <= 122u8) || ch == 95u8
+                _ => false
+            }
+            if ok && nd.out1 >= 0i32 {
+                match yr_eps_start(comp.prog, nd.out1, orig, i + 1u64, n, mut nxt, mut seen, mut nxt_orig, gen) {
+                    .Some(mo) => {
+                        if !has_best || mo < best_start {
+                            has_best = true
+                            best_start = mo
+                        }
+                    }
+                    .None => {}
+                }
+            }
+        }
+        if !comp.prog.anchored && !has_best {
+            match yr_eps_start(comp.prog, comp.prog.start, i + 1u64, i + 1u64, n, mut nxt, mut seen, mut nxt_orig, gen) {
+                .Some(mo) => {
+                    has_best = true
+                    best_start = mo
+                }
+                .None => {}
+            }
+        }
+        let tmp = cur; cur = nxt; nxt = tmp
+        let tmp_o = cur_orig; cur_orig = nxt_orig; nxt_orig = tmp_o
+        if has_best {
+            let earlier_alive = for sid in cur {
+                if cur_orig[sid.to_u64()] < best_start { break true }
+            } else { false }
+            if !earlier_alive { return .Some(best_start) }
+        }
+        if cur.len() == 0u64 && comp.prog.anchored { return .None }
+    }
+    if has_best { .Some(best_start) } else { .None }
+}

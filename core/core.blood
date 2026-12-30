@@ -1,0 +1,20 @@
+// Unified pure-Blood facade for blood-yara (deps: [], caps: []).
+
+pub fn render_report(r: ScanReport, fmt: str) -> Result<str, str> {
+    match std.text.ascii_lower_str(fmt.trim()) {
+        "summary" => .Ok(emit_summary(r))
+        "text" => .Ok(emit_summary(r))
+        "json" => .Ok(emit_json(r))
+        "sarif" => .Ok(emit_sarif(r))
+        "csv" => .Ok(emit_csv(r))
+        _ => .Err("unsupported format '$fmt' (expected summary|json|sarif|csv)")
+    }
+}
+
+pub fn scan_yara_single(bytes: [u8], source_name: str, fmt: str) -> str {
+    let rep = scan_bytes_with_rules(bytes, source_name, [])
+    match render_report(rep, fmt) {
+        .Ok(s) => s
+        .Err(e) => "{\"error\":\"$e\"}"
+    }
+}

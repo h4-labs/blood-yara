@@ -1,0 +1,193 @@
+// Minimal-authority CLI for blood-yara: caps: [.Fs, .Stdio, .Env]
+// Zero .Net, zero .Process, zero allow_ffi.
+
+fn write_stdout_str(s: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let bs = std.bytes.of_str(s)
+    std.sys.Stdio.write_out(bs.view_of())?
+}
+
+fn find_builtin_rule(rid: str) -> Option<YaraRule> {
+    let target = std.text.ascii_upper_str(rid.trim())
+    for r in builtin_yara_rules() {
+        if std.text.ascii_upper_str(r.id) == target || std.text.ascii_lower_str(r.name) == std.text.ascii_lower_str(rid.trim()) {
+            return .Some(r.clone())
+        }
+    }
+    .None
+}
+
+fn usage() needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("blood-yara ${VERSION} - Zero-authority YARA-subset scanner, hex/NFA matcher & entropy analyzer")
+    std.sys.Stdio.eprintln("")
+    std.sys.Stdio.eprintln("Usage:")
+    std.sys.Stdio.eprintln("  blood-yara scan <FILE> [--rules FILE.yar] [--tag TAG] [--min-severity LVL] [--format summary|json|sarif|csv]")
+    std.sys.Stdio.eprintln("  blood-yara rules [--format json]")
+    std.sys.Stdio.eprintln("  blood-yara tags [--format json]")
+    std.sys.Stdio.eprintln("  blood-yara explain <RULE_ID>")
+    std.sys.Stdio.eprintln("  blood-yara verify-models")
+    std.sys.Stdio.eprintln("  blood-yara mcp")
+    std.sys.Stdio.eprintln("  blood-yara version")
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let args = std.os.args()
+    if args.len() == 0u64 {
+        usage()
+        return 2u8
+    }
+    let cmd = args[0]
+    if cmd == "version" || cmd == "--version" || cmd == "-V" {
+        let _ = try { write_stdout_str("blood-yara ${VERSION}\n")? } catch { std.sys.IoError { .. } => return 1u8 }
+        return 0u8
+    }
+    if cmd == "help" || cmd == "--help" || cmd == "-h" {
+        usage()
+        return 0u8
+    }
+    if cmd == "mcp" {
+        return try { run_mcp_server()? } catch {
+            std.sys.IoError { .. } => {
+                std.sys.Stdio.eprintln("blood-yara: I/O error in MCP server")
+                1u8
+            }
+            std.Malformed { .. } => {
+                std.sys.Stdio.eprintln("blood-yara: invalid UTF-8 in MCP input")
+                1u8
+            }
+        }
+    }
+    if cmd == "verify-models" {
+        let r1 = check_hex_jump_bounds(true)
+        let m1 = check_hex_jump_bounds(false)
+        let r2 = check_regex_state_cap(true)
+        let m2 = check_regex_state_cap(false)
+        let r3 = check_section_bounds_model(true)
+        let m3 = check_section_bounds_model(false)
+        let ok = !r1.violated && m1.violated && !r2.violated && m2.violated && !r3.violated && m3.violated
+        let _ = try { write_stdout_str("hex_jump_bounds: ok=${!r1.violated} states=${r1.states_checked} mutant_caught=${m1.violated}\n")? } catch { std.sys.IoError { .. } => return 1u8 }
+        let _ = try { write_stdout_str("regex_state_cap: ok=${!r2.violated} states=${r2.states_checked} mutant_caught=${m2.violated}\n")? } catch { std.sys.IoError { .. } => return 1u8 }
+        let _ = try { write_stdout_str("section_bounds: ok=${!r3.violated} states=${r3.states_checked} mutant_caught=${m3.violated}\n")? } catch { std.sys.IoError { .. } => return 1u8 }
+        return if ok { 0u8 } else { 1u8 }
+    }
+    if cmd == "rules" {
+        let as_json = args.len() >= 3u64 && args[1] == "--format" && args[2] == "json"
+        if as_json {
+            let _ = try { write_stdout_str("${emit_rules_json()}\n")? } catch { std.sys.IoError { .. } => return 1u8 }
+        } else {
+            for r in builtin_yara_rules() {
+                let _ = try { write_stdout_str("${r.id} [${severity_str(r.severity)}] ${r.name}\n")? } catch { std.sys.IoError { .. } => return 1u8 }
+            }
+        }
+        return 0u8
+    }
+    if cmd == "tags" {
+        let as_json = args.len() >= 3u64 && args[1] == "--format" && args[2] == "json"
+        let _ = try { write_stdout_str("${emit_tags_summary(as_json)}")? } catch { std.sys.IoError { .. } => return 1u8 }
+        if as_json {
+            let _ = try { write_stdout_str("\n")? } catch { std.sys.IoError { .. } => return 1u8 }
+        }
+        return 0u8
+    }
+    if cmd == "explain" {
+        if args.len() < 2u64 {
+            std.sys.Stdio.eprintln("blood-yara: explain requires <RULE_ID>")
+            return 2u8
+        }
+        match find_builtin_rule(args[1]) {
+            .Some(r) => {
+                let tags_line = std.bytes.Bytes.new()
+                for ti in 0u64..r.tags.len() {
+                    if ti > 0u64 { tags_line.push_str(", ") }
+                    tags_line.push_str(r.tags[ti])
+                }
+                let tstr = std.text.from_utf8_lossy(tags_line.view_of())
+                let _ = try { write_stdout_str("${r.id} - ${r.name} [${severity_str(r.severity)}]\nTags: ${tstr}\nDescription: ${r.description}\nRemediation: ${r.remediation}\n")? } catch { std.sys.IoError { .. } => return 1u8 }
+                return 0u8
+            }
+            .None => {
+                std.sys.Stdio.eprintln("blood-yara: unknown rule '${args[1]}'")
+                return 1u8
+            }
+        }
+    }
+    if cmd != "scan" {
+        std.sys.Stdio.eprintln("blood-yara: unknown command '$cmd'")
+        usage()
+        return 2u8
+    }
+
+    let file_path = ""
+    let rules_path = ""
+    let fmt = "summary"
+    let tag_filter = ""
+    let min_sev: u8 = 0u8
+    let idx: u64 = 1u64
+    loop {
+        if idx >= args.len() { break }
+        let a = args[idx].clone()
+        if (a == "--format" || a == "-f") && idx + 1u64 < args.len() {
+            fmt = args[idx + 1u64].clone()
+            idx += 2u64
+        } else if a == "--rules" && idx + 1u64 < args.len() {
+            rules_path = args[idx + 1u64].clone()
+            idx += 2u64
+        } else if a == "--tag" && idx + 1u64 < args.len() {
+            tag_filter = std.text.ascii_lower_str(args[idx + 1u64].trim())
+            idx += 2u64
+        } else if a == "--min-severity" && idx + 1u64 < args.len() {
+            min_sev = severity_rank(parse_severity(args[idx + 1u64]))
+            idx += 2u64
+        } else if file_path.len() == 0u64 && !a.starts_with("-") {
+            file_path = a.clone()
+            idx += 1u64
+        } else {
+            std.sys.Stdio.eprintln("blood-yara: unexpected option '$a'")
+            return 2u8
+        }
+    }
+    if file_path.len() == 0u64 {
+        std.sys.Stdio.eprintln("blood-yara: 'scan' requires <FILE>")
+        return 2u8
+    }
+    let raw = try { std.sys.Fs.read(file_path)? } catch { std.sys.IoError { .. } => {
+        std.sys.Stdio.eprintln("blood-yara: failed to read '$file_path'")
+        return 1u8
+    } }
+    let extra: Vec<YaraRule> = []
+    if rules_path.len() > 0u64 {
+        let rraw = try { std.sys.Fs.read(rules_path)? } catch { std.sys.IoError { .. } => {
+            std.sys.Stdio.eprintln("blood-yara: failed to read rules '$rules_path'")
+            return 1u8
+        } }
+        let rtxt = std.text.from_utf8_lossy(rraw.view_of())
+        extra = parse_yara_rules(rtxt)
+    }
+    let report = scan_bytes_with_rules(raw.view_of(), file_path, extra.view_of())
+    if tag_filter.len() > 0u64 || min_sev > 0u8 {
+        let kept: Vec<RuleMatch> = []
+        for m in report.matches {
+            if severity_rank(m.severity) < min_sev { continue }
+            if tag_filter.len() > 0u64 {
+                let matched_t = for tg in m.tags {
+                    if std.text.ascii_lower_str(tg).contains(tag_filter) { break true }
+                } else { false }
+                if !matched_t { continue }
+            }
+            kept.push(m.clone())
+        }
+        report.matches = kept
+    }
+    match render_report(report, fmt) {
+        .Ok(s) => {
+            let _ = try { write_stdout_str(s)? } catch { std.sys.IoError { .. } => return 1u8 }
+            if s.len() > 0u64 && !s.ends_with("\n") {
+                let _ = try { write_stdout_str("\n")? } catch { std.sys.IoError { .. } => return 1u8 }
+            }
+            0u8
+        }
+        .Err(e) => {
+            std.sys.Stdio.eprintln("blood-yara: $e")
+            2u8
+        }
+    }
+}

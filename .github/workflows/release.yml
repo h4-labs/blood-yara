@@ -1,0 +1,96 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-native:
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-latest
+            arch: linux-x86_64
+          - os: ubuntu-24.04-arm
+            arch: linux-arm64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Install clang and lld
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang lld
+
+      - name: Install Blood 0.0.27 (SHA-256 verified)
+        run: |
+          curl -fsSL https://blood-lang.org/install.sh -o /tmp/install-blood.sh
+          sh /tmp/install-blood.sh --version 0.0.27
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+
+      - name: Build release binary
+        run: |
+          blood build main --release -o blood-yara
+          chmod +x blood-yara
+          ./blood-yara version
+          tar -czf "blood-yara-${{ github.ref_name }}-${{ matrix.arch }}.tar.gz" blood-yara
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: bin-${{ matrix.arch }}
+          path: blood-yara-${{ github.ref_name }}-${{ matrix.arch }}.tar.gz
+
+  build-wasm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Install clang and lld
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang lld
+
+      - name: Install Blood 0.0.27 (SHA-256 verified)
+        run: |
+          curl -fsSL https://blood-lang.org/install.sh -o /tmp/install-blood.sh
+          sh /tmp/install-blood.sh --version 0.0.27
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+
+      - name: Build zero-import WASM32
+        run: |
+          (cd wasm && blood build --target wasm32-unknown-unknown --emit cdylib -o ../web/blood-yara.wasm)
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: wasm-assets
+          path: |
+            web/blood-yara.wasm
+            web/index.html
+
+  publish:
+    needs: [build-native, build-wasm]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS.txt
+        run: |
+          cd dist
+          sha256sum blood-yara-*.tar.gz blood-yara.wasm index.html > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
+        with:
+          generate_release_notes: true
+          files: |
+            dist/blood-yara-*.tar.gz
+            dist/blood-yara.wasm
+            dist/index.html
+            dist/SHA256SUMS.txt

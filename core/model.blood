@@ -1,0 +1,140 @@
+// Pure data model for blood-yara (deps: [], caps: []).
+
+pub const VERSION: str = "0.1.0"
+
+@derive(Copy, Eq, Show)
+pub enum Severity {
+    Informational
+    Low
+    Medium
+    High
+    Critical
+}
+
+pub fn severity_str(s: Severity) -> str {
+    match s {
+        .Informational => "informational"
+        .Low => "low"
+        .Medium => "medium"
+        .High => "high"
+        .Critical => "critical"
+    }
+}
+
+pub fn severity_rank(s: Severity) -> u8 {
+    match s {
+        .Informational => 0u8
+        .Low => 1u8
+        .Medium => 2u8
+        .High => 3u8
+        .Critical => 4u8
+    }
+}
+
+pub fn parse_severity(s: str) -> Severity {
+    let low = std.text.ascii_lower_str(s.trim())
+    match low {
+        "critical" => .Critical
+        "high" => .High
+        "medium" => .Medium
+        "low" => .Low
+        _ => .Informational
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub enum FileFormat {
+    Unknown
+    Pe
+    Elf
+    MachO
+    Script
+    Pdf
+    Zip
+}
+
+pub fn file_format_str(f: FileFormat) -> str {
+    match f {
+        .Unknown => "unknown"
+        .Pe => "pe"
+        .Elf => "elf"
+        .MachO => "macho"
+        .Script => "script"
+        .Pdf => "pdf"
+        .Zip => "zip"
+    }
+}
+
+@derive(Eq, Show)
+pub struct FileMeta {
+    pub format: FileFormat
+    pub size: u64
+    pub entropy: f64
+    pub is_64bit: bool
+    pub machine: str
+    pub sha256_prefix: str
+    pub section_count: u64
+    pub high_entropy_sections: u64
+}
+
+@derive(Copy, Eq, Show)
+pub enum PatternKind {
+    Literal
+    Hex
+    Regex
+}
+
+@derive(Eq, Show)
+pub struct YaraPattern {
+    pub id: str
+    pub kind: PatternKind
+    pub raw: str
+    pub nocase: bool
+    pub wide: bool
+    pub ascii: bool
+    pub fullword: bool
+    pub xor_scan: bool
+}
+
+@derive(Eq, Show)
+pub struct YaraRule {
+    pub id: str
+    pub name: str
+    pub severity: Severity
+    pub tags: Vec<str>
+    pub description: str
+    pub remediation: str
+    pub require_format: str
+    pub min_matches: u64
+    pub min_entropy: f64
+    pub patterns: Vec<YaraPattern>
+    pub condition: str
+}
+
+@derive(Eq, Show)
+pub struct PatternHit {
+    pub pattern_id: str
+    pub offset: u64
+    pub modifier: str
+    pub preview: str
+}
+
+@derive(Eq, Show)
+pub struct RuleMatch {
+    pub rule_id: str
+    pub rule_name: str
+    pub severity: Severity
+    pub tags: Vec<str>
+    pub description: str
+    pub remediation: str
+    pub hits: Vec<PatternHit>
+}
+
+@derive(Eq, Show)
+pub struct ScanReport {
+    pub source_name: str
+    pub meta: FileMeta
+    pub rules_loaded: u64
+    pub matches: Vec<RuleMatch>
+    pub warnings: Vec<str>
+}

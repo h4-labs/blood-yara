@@ -1,0 +1,225 @@
+// Pure-Blood YARA subset parser & evaluator (deps: [], caps: []).
+
+fn safe_preview(data: [u8], off: u64, max_len: u64) -> str {
+    let rem = if off < data.len() { data.len() - off } else { 0u64 }
+    let n = if rem < max_len { rem } else { max_len }
+    let out = std.bytes.Bytes.with_capacity(n)
+    for i in 0u64..n {
+        let b = data[off + i]
+        if b >= 32u8 && b <= 126u8 { out.push_byte(b) } else { out.push_byte(46u8) }
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+fn eval_single_pattern(data: [u8], pat: YaraPattern) -> Option<PatternHit> {
+    match pat.kind {
+        .Literal => {
+            match find_literal_pattern(data, pat) {
+                .Some((off, md)) => .Some(PatternHit { pattern_id: pat.id.clone(), offset: off, modifier: md, preview: safe_preview(data, off, 36u64) })
+                .None => .None
+            }
+        }
+        .Hex => {
+            match find_hex_pattern(data, pat.raw) {
+                .Some(off) => .Some(PatternHit { pattern_id: pat.id.clone(), offset: off, modifier: "hex", preview: safe_preview(data, off, 24u64) })
+                .None => .None
+            }
+        }
+        .Regex => {
+            match yara_regex_find(pat.raw, data, !pat.nocase) {
+                .Some(off) => .Some(PatternHit { pattern_id: pat.id.clone(), offset: off, modifier: if pat.nocase { "regex,nocase" } else { "regex" }, preview: safe_preview(data, off, 36u64) })
+                .None => .None
+            }
+        }
+    }
+}
+
+pub fn eval_yara_rule(rule: YaraRule, data: [u8], meta: FileMeta) -> Option<RuleMatch> {
+    if rule.require_format.len() > 0u64 {
+        if std.text.ascii_lower_str(file_format_str(meta.format)) != std.text.ascii_lower_str(rule.require_format) {
+            return .None
+        }
+    }
+    if rule.min_entropy > 0.0 && meta.entropy < rule.min_entropy {
+        return .None
+    }
+    let hits: Vec<PatternHit> = []
+    for p in rule.patterns {
+        match eval_single_pattern(data, p) {
+            .Some(h) => hits.push(h)
+            .None => {}
+        }
+    }
+    let need = if rule.min_matches > 0u64 { rule.min_matches } else { 0u64 }
+    if hits.len() < need {
+        return .None
+    }
+    // Never leak raw PEM private key contents in preview
+    let is_secret = for tg in rule.tags {
+        if std.text.ascii_lower_str(tg) == "secret" { break true }
+    } else { false }
+    if is_secret {
+        for i in 0u64..hits.len() {
+            hits[i].preview = "[REDACTED]"
+        }
+    }
+    .Some(RuleMatch {
+        rule_id: rule.id.clone()
+        rule_name: rule.name.clone()
+        severity: rule.severity
+        tags: rule.tags.clone()
+        description: rule.description.clone()
+        remediation: rule.remediation.clone()
+        hits: hits
+    })
+}
+
+// Parses compact custom YARA rules (rule Name : tag1 tag2 { meta: ... strings: ... condition: ... }).
+pub fn parse_yara_rules(src: str) -> Vec<YaraRule> {
+    let out: Vec<YaraRule> = []
+    let lines = src.lines()
+    let in_rule = false
+    let section = ""
+    let cur = YaraRule {
+        id: "", name: "", severity: .Medium, tags: [], description: "", remediation: "",
+        require_format: "", min_matches: 1u64, min_entropy: 0.0, patterns: [], condition: "1 of them"
+    }
+    let seq: u64 = 0u64
+    for raw_ln in lines {
+        let ln = raw_ln.trim()
+        if ln.len() == 0u64 || ln.starts_with("//") { continue }
+        if !in_rule && ln.starts_with("rule ") {
+            seq += 1u64
+            let hdr = ln[5u64..ln.len()].trim()
+            let brace_opt: Option<u64> = try { .Some(hdr.find("{")?) } catch { std.NotFound { .. } => .None }
+            let before_b = match brace_opt { .Some(bi) => hdr[0u64..bi].trim(), .None => hdr }
+            let col_opt: Option<u64> = try { .Some(before_b.find(":")?) } catch { std.NotFound { .. } => .None }
+            let rname = match col_opt { .Some(ci) => before_b[0u64..ci].trim(), .None => before_b }
+            let rtags: Vec<str> = []
+            match col_opt {
+                .Some(ci) => {
+                    for tg in before_b[(ci + 1u64)..before_b.len()].trim().split(" ") {
+                        let t = tg.trim()
+                        if t.len() > 0u64 { rtags.push(t) }
+                    }
+                }
+                .None => {}
+            }
+            cur = YaraRule {
+                id: "CUSTOM-${seq}", name: rname, severity: .Medium, tags: rtags,
+                description: "Custom YARA rule", remediation: "Review matching offsets manually.",
+                require_format: "", min_matches: 1u64, min_entropy: 0.0, patterns: [], condition: "1 of them"
+            }
+            in_rule = true
+            section = ""
+            continue
+        }
+        if !in_rule { continue }
+        if ln == "}" {
+            if cur.name.len() > 0u64 && cur.patterns.len() > 0u64 {
+                if cur.condition.contains("all of them") {
+                    cur.min_matches = cur.patterns.len()
+                }
+                out.push(cur.clone())
+            }
+            in_rule = false
+            section = ""
+            continue
+        }
+        if ln == "meta:" { section = "meta"; continue }
+        if ln == "strings:" { section = "strings"; continue }
+        if ln == "condition:" { section = "condition"; continue }
+        if section == "meta" {
+            let eq: Option<u64> = try { .Some(ln.find("=")?) } catch { std.NotFound { .. } => .None }
+            match eq {
+                .Some(ei) => {
+                    let k = std.text.ascii_lower_str(ln[0u64..ei].trim())
+                    let v = ln[(ei + 1u64)..ln.len()].trim().replace("\"", "")
+                    if k == "description" { cur.description = v }
+                    else if k == "severity" { cur.severity = parse_severity(v) }
+                    else if k == "id" { cur.id = v }
+                }
+                .None => {}
+            }
+        } else if section == "strings" && ln.starts_with("$") {
+            let eq: Option<u64> = try { .Some(ln.find("=")?) } catch { std.NotFound { .. } => .None }
+            match eq {
+                .Some(ei) => {
+                    let pid = ln[0u64..ei].trim()
+                    let rhs = ln[(ei + 1u64)..ln.len()].trim()
+                    if rhs.starts_with("\"") {
+                        let q2_opt: Option<u64> = try { .Some(rhs[1u64..rhs.len()].find("\"")?) } catch { std.NotFound { .. } => .None }
+                        match q2_opt {
+                            .Some(q2) => {
+                                let lit = rhs[1u64..(1u64 + q2)].clone()
+                                let mod_s = rhs[(2u64 + q2)..rhs.len()].clone()
+                                let mods = std.text.ascii_lower_str(mod_s)
+                                let has_w = mods.contains("wide")
+                                let has_a = mods.contains("ascii") || !has_w
+                                cur.patterns.push(YaraPattern {
+                                    id: pid, kind: .Literal, raw: lit,
+                                    nocase: mods.contains("nocase"), wide: has_w, ascii: has_a,
+                                    fullword: mods.contains("fullword"), xor_scan: mods.contains("xor")
+                                })
+                            }
+                            .None => {}
+                        }
+                    } else if rhs.starts_with("{") {
+                        let cb_opt: Option<u64> = try { .Some(rhs.find("}")?) } catch { std.NotFound { .. } => .None }
+                        match cb_opt {
+                            .Some(cb) => {
+                                cur.patterns.push(YaraPattern {
+                                    id: pid, kind: .Hex, raw: rhs[1u64..cb].trim(),
+                                    nocase: false, wide: false, ascii: false, fullword: false, xor_scan: false
+                                })
+                            }
+                            .None => {}
+                        }
+                    } else if rhs.starts_with("/") {
+                        let s2_opt: Option<u64> = try { .Some(rhs[1u64..rhs.len()].find("/")?) } catch { std.NotFound { .. } => .None }
+                        match s2_opt {
+                            .Some(s2) => {
+                                let rx = rhs[1u64..(1u64 + s2)].clone()
+                                let fl_s = rhs[(2u64 + s2)..rhs.len()].clone()
+                                let fl = std.text.ascii_lower_str(fl_s)
+                                cur.patterns.push(YaraPattern {
+                                    id: pid, kind: .Regex, raw: rx,
+                                    nocase: fl.contains("i") || fl.contains("nocase"), wide: false, ascii: true, fullword: false, xor_scan: false
+                                })
+                            }
+                            .None => {}
+                        }
+                    }
+                }
+                .None => {}
+            }
+        } else if section == "condition" {
+            cur.condition = ln.clone()
+            let low = std.text.ascii_lower_str(ln)
+            if low.contains("all of them") {
+                cur.min_matches = cur.patterns.len()
+            } else if low.contains("any of them") || low.contains("1 of them") {
+                cur.min_matches = 1u64
+            } else if low.contains("2 of them") {
+                cur.min_matches = 2u64
+            } else if low.contains("3 of them") {
+                cur.min_matches = 3u64
+            }
+        }
+    }
+    out
+}
+
+pub fn scan_bytes_with_rules(data: [u8], source_name: str, extra_rules: [YaraRule]) -> ScanReport {
+    let meta = inspect_file_meta(data)
+    let rules = builtin_yara_rules()
+    for er in extra_rules { rules.push(er.clone()) }
+    let matches: Vec<RuleMatch> = []
+    for r in rules {
+        match eval_yara_rule(r, data, meta) {
+            .Some(m) => matches.push(m)
+            .None => {}
+        }
+    }
+    ScanReport { source_name: source_name.clone(), meta: meta, rules_loaded: rules.len(), matches: matches, warnings: [] }
+}

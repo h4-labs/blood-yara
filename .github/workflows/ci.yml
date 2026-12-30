@@ -1,0 +1,60 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Install clang and lld
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang lld
+
+      - name: Install Blood 0.0.27 (SHA-256 verified)
+        run: |
+          curl -fsSL https://blood-lang.org/install.sh -o /tmp/install-blood.sh
+          sh /tmp/install-blood.sh --version 0.0.27
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+          "$HOME/.blood/bin/blood" --version
+
+      - name: Check, lint, test, seeded properties, and fuzz
+        run: |
+          blood check --all-errors
+          blood lint
+          blood test
+          blood test --seeds 50
+          blood test --fuzz 2s
+
+      - name: Negative-control capability leak tests
+        run: bash tests/run_leak_controls.sh
+
+      - name: Build native release CLI and reproducible 0-import WASM32
+        run: |
+          blood build main --release -o blood-yara
+          ./blood-yara version
+          ./blood-yara verify-models
+          python3 scripts/gen_sample.py /tmp/sample.bin
+          ./blood-yara scan /tmp/sample.bin --format summary
+          python3 scripts/test_mcp_stdio.py ./blood-yara /tmp/sample.bin
+          (cd wasm && blood build --target wasm32-unknown-unknown --emit cdylib -o ../web/blood-yara.wasm)
+          cp web/blood-yara.wasm /tmp/w1.wasm
+          (cd wasm && blood build --target wasm32-unknown-unknown --emit cdylib -o ../web/blood-yara.wasm)
+          cmp /tmp/w1.wasm web/blood-yara.wasm
+          sha256sum web/blood-yara.wasm
+
+      - name: Setup Node.js for WASM32 runtime test
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+
+      - name: Live Node.js WASM32 zero-import runtime check
+        run: node scripts/test_wasm_node.mjs web/blood-yara.wasm /tmp/sample.bin

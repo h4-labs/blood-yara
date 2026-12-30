@@ -1,0 +1,229 @@
+// Read-only newline-delimited JSON-RPC 2.0 MCP server for blood-yara (7 tools).
+// Runs strictly inside caps: [.Fs, .Stdio, .Env] — zero .Net, zero .Process, zero allow_ffi.
+
+fn mcp_write_line(s: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let out = std.bytes.Bytes.with_capacity(s.len() + 1u64)
+    out.push_str(s)
+    out.push_byte(10u8)
+    std.sys.Stdio.write_out(out.view_of())?
+}
+
+fn mcp_tool_list_json() -> str {
+    "{\"tools\":[{\"name\":\"yara_scan\",\"description\":\"Scan a file with built-in BYARA-001..016 rules and optional custom .yar rules.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"rules_path\":{\"type\":\"string\"},\"tag\":{\"type\":\"string\"},\"min_severity\":{\"type\":\"string\"},\"format\":{\"type\":\"string\",\"enum\":[\"summary\",\"json\",\"sarif\",\"csv\"]}},\"required\":[\"path\"]}},{\"name\":\"yara_meta\",\"description\":\"Inspect file format magic, architecture, section entropy, and SHA-256 prefix.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"}},\"required\":[\"path\"]}},{\"name\":\"yara_rules\",\"description\":\"List built-in BYARA detection rules and MITRE/category tags.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},{\"name\":\"yara_tags\",\"description\":\"List all rule tags and rule counts.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},{\"name\":\"yara_explain_rule\",\"description\":\"Explain a built-in BYARA-* rule and remediation guidance.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"rule_id\":{\"type\":\"string\"}},\"required\":[\"rule_id\"]}},{\"name\":\"yara_verify_models\",\"description\":\"Run exhaustive state-machine bounds checks with mutant-kill verification.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},{\"name\":\"yara_sarif\",\"description\":\"Emit SARIF 2.1.0 report with properties.tags for a file.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"rules_path\":{\"type\":\"string\"}},\"required\":[\"path\"]}}]}"
+}
+
+fn mcp_ok_text(id_raw: str, text: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(text.len() + 128u64)
+    out.push_str("{\"jsonrpc\":\"2.0\",\"id\":")
+    out.push_str(id_raw)
+    out.push_str(",\"result\":{\"content\":[{\"type\":\"text\",\"text\":")
+    push_json_str(mut out, text)
+    out.push_str("}]}}")
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+fn mcp_err(id_raw: str, code: i64, msg: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(msg.len() + 96u64)
+    out.push_str("{\"jsonrpc\":\"2.0\",\"id\":")
+    out.push_str(id_raw)
+    out.push_str(",\"error\":{\"code\":${code},\"message\":")
+    push_json_str(mut out, msg)
+    out.push_str("}}")
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+fn mcp_json_str_field(cur: std.json.Cursor, name: str) -> Option<str> {
+    let f_opt: Option<std.json.Cursor> = try { cur.opt_field(name)? } catch { std.json.Bad { .. } => .None }
+    match f_opt {
+        .Some(fc) => try { .Some(fc.as_str()?) } catch { std.json.Bad { .. } => .None }
+        .None => .None
+    }
+}
+
+fn mcp_extract_id_raw(root: std.json.Cursor) -> str {
+    let f_opt: Option<std.json.Cursor> = try { root.opt_field("id")? } catch { std.json.Bad { .. } => .None }
+    match f_opt {
+        .Some(ic) => {
+            let k_opt: Option<std.json.Kind> = try { .Some(ic.kind()?) } catch { std.json.Bad { .. } => .None }
+            match k_opt {
+                .Some(.Str) => {
+                    let s = try { ic.as_str()? } catch { std.json.Bad { .. } => return "null" }
+                    let b = std.bytes.Bytes.new()
+                    push_json_str(mut b, s)
+                    std.text.from_utf8_lossy(b.view_of())
+                }
+                .Some(.Number) => {
+                    let n = try { ic.as_i64()? } catch { std.json.Bad { .. } => return "null" }
+                    "$n"
+                }
+                _ => "null"
+            }
+        }
+        .None => "null"
+    }
+}
+
+fn handle_mcp_tool(tool: str, args_cur: std.json.Cursor) -> Result<str, str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    if tool == "yara_rules" {
+        return .Ok(emit_rules_json())
+    }
+    if tool == "yara_tags" {
+        return .Ok(emit_tags_summary(true))
+    }
+    if tool == "yara_verify_models" {
+        let r1 = check_hex_jump_bounds(true)
+        let m1 = check_hex_jump_bounds(false)
+        let r2 = check_regex_state_cap(true)
+        let m2 = check_regex_state_cap(false)
+        let r3 = check_section_bounds_model(true)
+        let m3 = check_section_bounds_model(false)
+        let ok = !r1.violated && m1.violated && !r2.violated && m2.violated && !r3.violated && m3.violated
+        return .Ok("{\"ok\":${ok},\"models\":[{\"name\":\"hex_jump_bounds\",\"ok\":${!r1.violated},\"states\":${r1.states_checked},\"mutant_caught\":${m1.violated}},{\"name\":\"regex_state_cap\",\"ok\":${!r2.violated},\"states\":${r2.states_checked},\"mutant_caught\":${m2.violated}},{\"name\":\"section_bounds\",\"ok\":${!r3.violated},\"states\":${r3.states_checked},\"mutant_caught\":${m3.violated}}]}")
+    }
+    if tool == "yara_explain_rule" {
+        let rid = match mcp_json_str_field(args_cur, "rule_id") {
+            .Some(s) => s
+            .None => return .Err("missing required string argument 'rule_id'")
+        }
+        let target = std.text.ascii_upper_str(rid.trim())
+        for r in builtin_yara_rules() {
+            if std.text.ascii_upper_str(r.id) == target {
+                return .Ok("${r.id} - ${r.name} [${severity_str(r.severity)}]\n${r.description}\nRemediation: ${r.remediation}")
+            }
+        }
+        return .Err("unknown rule '$rid'")
+    }
+    if tool != "yara_scan" && tool != "yara_meta" && tool != "yara_sarif" {
+        return .Err("unknown tool '$tool'")
+    }
+    let path = match mcp_json_str_field(args_cur, "path") {
+        .Some(s) => s
+        .None => return .Err("missing required string argument 'path'")
+    }
+    let raw = std.sys.Fs.read(path)?
+    if tool == "yara_meta" {
+        let m = inspect_file_meta(raw.view_of())
+        let out = std.bytes.Bytes.with_capacity(256u64)
+        out.push_str("{\"format\":")
+        push_json_str(mut out, file_format_str(m.format))
+        out.push_str(",\"machine\":")
+        push_json_str(mut out, m.machine)
+        out.push_str(",\"is_64bit\":${m.is_64bit},\"size\":${m.size},\"entropy\":${m.entropy},\"sha256_16\":")
+        push_json_str(mut out, m.sha256_prefix)
+        out.push_str(",\"sections\":${m.section_count},\"high_entropy_sections\":${m.high_entropy_sections}}")
+        return .Ok(std.text.from_utf8_lossy(out.view_of()))
+    }
+    let extra: Vec<YaraRule> = []
+    match mcp_json_str_field(args_cur, "rules_path") {
+        .Some(rp) => {
+            if rp.len() > 0u64 {
+                let rraw = std.sys.Fs.read(rp)?
+                extra = parse_yara_rules(std.text.from_utf8_lossy(rraw.view_of()))
+            }
+        }
+        .None => {}
+    }
+    let report = scan_bytes_with_rules(raw.view_of(), path, extra.view_of())
+    let tag_f = match mcp_json_str_field(args_cur, "tag") {
+        .Some(t) => std.text.ascii_lower_str(t.trim())
+        .None => ""
+    }
+    let min_sev: u8 = match mcp_json_str_field(args_cur, "min_severity") {
+        .Some(s) => severity_rank(parse_severity(s))
+        .None => 0u8
+    }
+    if tag_f.len() > 0u64 || min_sev > 0u8 {
+        let kept: Vec<RuleMatch> = []
+        for m in report.matches {
+            if severity_rank(m.severity) < min_sev { continue }
+            if tag_f.len() > 0u64 {
+                let hit = for tg in m.tags {
+                    if std.text.ascii_lower_str(tg).contains(tag_f) { break true }
+                } else { false }
+                if !hit { continue }
+            }
+            kept.push(m.clone())
+        }
+        report.matches = kept
+    }
+    let fmt = if tool == "yara_sarif" {
+        "sarif"
+    } else {
+        match mcp_json_str_field(args_cur, "format") { .Some(f) => f, .None => "json" }
+    }
+    render_report(report, fmt)
+}
+
+fn read_stdin_lines() -> Vec<str> needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    let all = std.bytes.Bytes.with_capacity(4096u64)
+    let buf = std.bytes.Bytes.with_capacity(4096u64)
+    loop {
+        buf.clear()
+        let n = std.sys.Stdio.read_in(mut buf)?
+        if n == 0u64 { break }
+        all.push_bytes(buf.view_of())
+    }
+    let txt = all.to_str()?
+    txt.lines()
+}
+
+pub fn run_mcp_server() -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    let lines = read_stdin_lines()?
+    for raw_line in lines {
+        let line = raw_line.trim()
+        if line.len() == 0u64 { continue }
+        let bs = std.bytes.of_str(line)
+        let root = std.json.Cursor.new(bs.view_of())
+        let method_res = try { root.opt_field("method")? }
+        let method_opt = match method_res {
+            .Ok(m) => m
+            .Err(_) => {
+                mcp_write_line(mcp_err("null", -32700i64, "Parse error"))?
+                continue
+            }
+        }
+        let id_raw = mcp_extract_id_raw(root)
+        let method = match method_opt {
+            .Some(mc) => try { mc.as_str()? } catch { std.json.Bad { .. } => {
+                mcp_write_line(mcp_err(id_raw, -32600i64, "Invalid Request"))?
+                continue
+            } }
+            .None => {
+                mcp_write_line(mcp_err(id_raw, -32600i64, "Invalid Request"))?
+                continue
+            }
+        }
+        if method == "notifications/initialized" { continue }
+        if method == "initialize" {
+            mcp_write_line("{\"jsonrpc\":\"2.0\",\"id\":${id_raw},\"result\":{\"protocolVersion\":\"2025-11-25\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"blood-yara\",\"version\":\"${VERSION}\"}}}")?
+            continue
+        }
+        if method == "tools/list" {
+            mcp_write_line("{\"jsonrpc\":\"2.0\",\"id\":${id_raw},\"result\":${mcp_tool_list_json()}}")?
+            continue
+        }
+        if method == "tools/call" {
+            let p_opt: Option<std.json.Cursor> = try { root.opt_field("params")? } catch { std.json.Bad { .. } => .None }
+            let params = match p_opt {
+                .Some(p) => p
+                .None => { mcp_write_line(mcp_err(id_raw, -32602i64, "missing params"))?; continue }
+            }
+            let tname = match mcp_json_str_field(params, "name") {
+                .Some(s) => s
+                .None => { mcp_write_line(mcp_err(id_raw, -32602i64, "missing tool name"))?; continue }
+            }
+            let a_opt: Option<std.json.Cursor> = try { params.opt_field("arguments")? } catch { std.json.Bad { .. } => .None }
+            let targs = match a_opt {
+                .Some(ac) => ac
+                .None => std.json.Cursor.new(std.bytes.of_str("{}").view_of())
+            }
+            match handle_mcp_tool(tname, targs)? {
+                .Ok(txt) => mcp_write_line(mcp_ok_text(id_raw, txt))?
+                .Err(msg) => mcp_write_line(mcp_err(id_raw, -32602i64, msg))?
+            }
+            continue
+        }
+        mcp_write_line(mcp_err(id_raw, -32601i64, "Method not found: $method"))?
+    }
+    0u8
+}
