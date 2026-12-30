@@ -143,6 +143,8 @@ pub fn emit_sarif(r: ScanReport) -> str {
         }
         out.push_str("]}}")
     }
+    if brules.len() > 0u64 { out.push_byte(44u8) }
+    out.push_str("{\"id\":\"BYARA-ENTROPY-001\",\"name\":\"High-Entropy / Likely Packed Executable\",\"shortDescription\":{\"text\":\"High-Entropy / Likely Packed Executable\"},\"fullDescription\":{\"text\":\"Executable exhibits whole-file Shannon entropy >= 7.2 or one or more high-entropy sections.\"},\"help\":{\"text\":\"Inspect section layout and unpack in an isolated sandbox before static triage.\"},\"properties\":{\"tags\":[\"attack.defense-evasion\",\"attack.t1027.002\",\"packer\"]}}")
     out.push_str("]}},\"results\":[")
     for i in 0u64..r.matches.len() {
         if i > 0u64 { out.push_byte(44u8) }

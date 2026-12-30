@@ -4,13 +4,14 @@ Zero-authority YARA-subset scanner, bounded hex/Thompson-NFA pattern engine, bin
 
 - **Core isolation:** `core/` and `wasm/` declare `deps: []`, `caps: []`, `test_caps: []`.
 - **Minimal CLI authority:** `cli/` declares `caps: [.Fs, .Stdio, .Env]` — zero `.Net`, zero `.Process`, zero `allow_ffi`.
-- **Zero-import WASM32:** [Live offline workbench](https://h4-labs.github.io/blood-yara/) — zero bytes leave your browser.
+- **Zero-import WASM32:** [Live offline workbench](https://h4-labs.github.io/blood-yara/) (`219,404 B`, SHA-256 `71d61fc3cdbeedd3709f50ccf8ca9bd27f8102b26ad6e42c8f5067911fc2b3a5`) — zero bytes leave your browser.
 
 ## Capabilities
 
 - **Pattern engine:** ASCII, UTF-16LE `wide`, `nocase`, `fullword`, single-byte `xor` brute scan, hex patterns with `??`, half-nibbles (`4?`), bounded jumps (`[min-max]`, max `256`), and linear-time Thompson NFA regexes (`CWE-1333` ReDoS-proof).
-- **16 built-in MITRE-tagged rules (`BYARA-001..016`):** PE process-injection triad, UPX packer, high-entropy packed PE, PowerShell download cradle, LSASS credential dumpers, PHP/JSP webshells, ransomware backup destruction, embedded PEM private keys (redacted previews), PDF `/JavaScript`/`/OpenAction`, ELF `ld.so.preload`/anti-debug, XOR PE stubs, reflective DLL markers, reverse shells, x86 shellcode, macOS persistence, and LOLBin downloaders.
-- **Custom `.yar` loader:** supports `rule Name : tag1 tag2 { meta: ... strings: ... condition: ... }` with `1/2/3/any/all of them`.
+- **32 built-in MITRE-tagged rules (`BYARA-001..032`) + packed-executable entropy heuristic (`BYARA-ENTROPY-001`):** PE process-injection triad, UPX packer, high-entropy packed PE/ELF/Mach-O heuristic (`H >= 7.2` or `>= 1` high-entropy section), PowerShell download cradle, LSASS credential dumpers, PHP/JSP webshells, ransomware backup destruction, embedded PEM private keys (redacted previews), PDF `/JavaScript`/`/OpenAction`, ELF `ld.so.preload`/anti-debug, XOR PE stubs, reflective DLL markers, reverse shells, x86 shellcode, macOS persistence, LOLBin downloaders, Kerberoasting/Golden Ticket, cloud/VCS tokens (redacted), chisel/ligolo/sliver C2, schtasks/WMI persistence, Linux container escape, AMSI/ETW/Defender tamper, Office macros, pipe-to-shell cradles, Cobalt Strike beacon markers, SharpHound/BloodHound, Rubeus/Mimikatz extended markers, Impacket suite, Havoc/Mythic/BruteRatel C2, Linux eBPF/hook rootkits, cloud IMDS harvesting, and SSH `authorized_keys` persistence.
+- **Bounded directory scanning & CI gating:** `blood-yara scan-dir <DIR>` walks up to `4,096` files (depth `<= 12`, skipping symlinks) with `--tag`, `--min-severity`, and `--fail-on <LVL>` (exits `3` when a match meets or exceeds threshold).
+- **Custom `.yar` loader:** supports `rule Name : tag1 tag2 { meta: ... strings: ... condition: ... }` with `1/2/3/4/any/all/none of them`, `$a and not $b`, `$a and $b`, and `$a or $b`.
 - **Tag & severity filtering:** `blood-yara tags [--format json]`, `--tag <TAG>`, `--min-severity <LVL>`, and SARIF 2.1.0 `properties.tags`.
 - **Format & entropy inspection:** PE/ELF/Mach-O/PDF/ZIP/script magic, 32/64-bit arch, section count & high-entropy section detection, and SHA-256 16-hex prefix.
 - **Outputs:** `summary`, `json`, `sarif` (2.1.0), and `csv` (CWE-1236 formula-injection safe).
@@ -21,7 +22,8 @@ Zero-authority YARA-subset scanner, bounded hex/Thompson-NFA pattern engine, bin
 
 ```bash
 blood-yara scan sample.bin --format summary
-blood-yara scan sample.bin --rules custom.yar --tag attack.t1055 --min-severity high --format sarif
+blood-yara scan sample.bin --rules custom.yar --tag attack.t1055 --min-severity high --fail-on high --format sarif
+blood-yara scan-dir ./samples --tag attack.t1055 --min-severity high --fail-on critical --format summary
 blood-yara tags --format json
 blood-yara verify-models
 blood-yara mcp

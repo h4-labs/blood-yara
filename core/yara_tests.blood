@@ -181,7 +181,7 @@ test "fuzz_adversarial_bytes_never_panic" (seed: u64, mut random: std.Tape) {
     }
     let _ = seed
     let rep = scan_bytes_with_rules(buf.view_of(), "fuzz.bin", [])
-    assert(rep.rules_loaded == 24u64)
+    assert(rep.rules_loaded == 32u64)
     let _ = emit_json(rep)
     let txt = std.text.from_utf8_lossy(buf.view_of())
     let _ = parse_hex_pattern(txt)
@@ -206,4 +206,42 @@ test "v0.2.0 rules kerberos, secret redaction, c2, tasks, containers, amsi, macr
     }
     let s2 = std.bytes.of_str("chisel socks5")
     assert(has_rule(scan_bytes_with_rules(s2.view_of(), "tun.bin", []), "BYARA-019"))
+}
+
+test "v0.3.0 rules, boolean conditions, and entropy heuristic" {
+    let s = std.bytes.of_str("\\\\.\\pipe\\msagent_1234 SharpHound.exe sekurlsa::logonpasswords secretsdump.py DemonInit bpf_probe_write_user http://169.254.169.254/latest/meta-data/ echo k >> ~/.ssh/authorized_keys")
+    let r = scan_bytes_with_rules(s.view_of(), "ops.bin", [])
+    assert(r.rules_loaded == 32u64)
+    assert(has_rule(r, "BYARA-025"))
+    assert(has_rule(r, "BYARA-026"))
+    assert(has_rule(r, "BYARA-027"))
+    assert(has_rule(r, "BYARA-028"))
+    assert(has_rule(r, "BYARA-029"))
+    assert(has_rule(r, "BYARA-030"))
+    assert(has_rule(r, "BYARA-031"))
+    assert(has_rule(r, "BYARA-032"))
+
+    let bool_yar = "rule AndNotDemo {\nstrings:\n  $$a = \"evil_marker\"\n  $$b = \"allow_override\"\ncondition:\n  $$a and not $$b\n}\nrule NoneDemo {\nstrings:\n  $$x = \"never_seen\"\ncondition:\n  none of them\n}"
+    let br = parse_yara_rules(bool_yar)
+    assert(br.len() == 2u64)
+    let r_hit = scan_bytes_with_rules(std.bytes.of_str("evil_marker").view_of(), "a.bin", br.view_of())
+    assert(has_rule(r_hit, "CUSTOM-1"))
+    assert(has_rule(r_hit, "CUSTOM-2"))
+    let r_sup = scan_bytes_with_rules(std.bytes.of_str("evil_marker allow_override").view_of(), "b.bin", br.view_of())
+    assert(!has_rule(r_sup, "CUSTOM-1"))
+    assert(has_rule(r_sup, "CUSTOM-2"))
+
+    // Build high-entropy synthetic PE to exercise BYARA-ENTROPY-001
+    let pe = mk_pe_with_tail("")
+    let state: u64 = 0x123456789ABCDEFu64
+    for _ in 0u64..2048u64 {
+        state = state ^ (state << 13u64)
+        state = state ^ (state >> 7u64)
+        state = state ^ (state << 17u64)
+        pe.push_byte((state & 0xFFu64).to_u8())
+    }
+    let rep_p = scan_bytes_with_rules(pe.view_of(), "packed.exe", [])
+    assert(has_rule(rep_p, "BYARA-ENTROPY-001"))
+    let sarif = emit_sarif(rep_p)
+    assert(sarif.contains("\"id\":\"BYARA-ENTROPY-001\""))
 }

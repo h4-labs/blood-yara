@@ -50,8 +50,38 @@ pub fn eval_yara_rule(rule: YaraRule, data: [u8], meta: FileMeta) -> Option<Rule
             .None => {}
         }
     }
-    let need = if rule.min_matches > 0u64 { rule.min_matches } else { 0u64 }
-    if hits.len() < need {
+    let cond_low = std.text.ascii_lower_str(rule.condition.trim())
+    let cond_ok = if cond_low == "none of them" {
+        hits.len() == 0u64
+    } else if cond_low.contains(" and not ") {
+        let parts = cond_low.split(" and not ")
+        let pos_id = parts[0].trim()
+        let neg_id = if parts.len() > 1u64 { parts[1].trim() } else { "" }
+        let has_pos = for h in hits { if std.text.ascii_lower_str(h.pattern_id) == pos_id { break true } } else { false }
+        let has_neg = for h in hits { if std.text.ascii_lower_str(h.pattern_id) == neg_id { break true } } else { false }
+        has_pos && !has_neg
+    } else if cond_low.contains(" and ") {
+        let ok_all = for raw_id in cond_low.split(" and ") {
+            let wid = raw_id.trim()
+            if wid.starts_with("$") {
+                let got = for h in hits { if std.text.ascii_lower_str(h.pattern_id) == wid { break true } } else { false }
+                if !got { break false }
+            }
+        } else { true }
+        ok_all && hits.len() > 0u64
+    } else if cond_low.contains(" or ") {
+        for raw_id in cond_low.split(" or ") {
+            let wid = raw_id.trim()
+            if wid.starts_with("$") {
+                let got = for h in hits { if std.text.ascii_lower_str(h.pattern_id) == wid { break true } } else { false }
+                if got { break true }
+            }
+        } else { false }
+    } else {
+        let need = if rule.min_matches > 0u64 { rule.min_matches } else { 0u64 }
+        hits.len() >= need
+    }
+    if !cond_ok {
         return .None
     }
     // Never leak raw PEM private key contents in preview
@@ -204,6 +234,10 @@ pub fn parse_yara_rules(src: str) -> Vec<YaraRule> {
                 cur.min_matches = 2u64
             } else if low.contains("3 of them") {
                 cur.min_matches = 3u64
+            } else if low.contains("4 of them") {
+                cur.min_matches = 4u64
+            } else if low == "none of them" {
+                cur.min_matches = 0u64
             }
         }
     }
@@ -220,6 +254,18 @@ pub fn scan_bytes_with_rules(data: [u8], source_name: str, extra_rules: [YaraRul
             .Some(m) => matches.push(m)
             .None => {}
         }
+    }
+    let is_exec = meta.format == .Pe || meta.format == .Elf || meta.format == .MachO
+    if is_exec && (meta.high_entropy_sections >= 1u64 || meta.entropy >= 7.2) {
+        matches.push(RuleMatch {
+            rule_id: "BYARA-ENTROPY-001"
+            rule_name: "High-Entropy / Likely Packed Executable"
+            severity: .Medium
+            tags: ["attack.defense-evasion", "attack.t1027.002", "packer"]
+            description: "Executable exhibits whole-file Shannon entropy >= 7.2 or one or more high-entropy sections."
+            remediation: "Inspect section layout and unpack in an isolated sandbox before static triage."
+            hits: [PatternHit { pattern_id: "entropy", offset: 0u64, modifier: "heuristic", preview: "H=${meta.entropy} hi_sec=${meta.high_entropy_sections}" }]
+        })
     }
     ScanReport { source_name: source_name.clone(), meta: meta, rules_loaded: rules.len(), matches: matches, warnings: [] }
 }

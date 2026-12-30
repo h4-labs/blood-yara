@@ -20,8 +20,8 @@ fn usage() needs { std.sys.Stdio } {
     std.sys.Stdio.eprintln("blood-yara ${VERSION} - Zero-authority YARA-subset scanner, hex/NFA matcher & entropy analyzer")
     std.sys.Stdio.eprintln("")
     std.sys.Stdio.eprintln("Usage:")
-    std.sys.Stdio.eprintln("  blood-yara scan <FILE> [--rules FILE.yar] [--tag TAG] [--min-severity LVL] [--format summary|json|sarif|csv]")
-    std.sys.Stdio.eprintln("  blood-yara scan-dir <DIR> [--rules FILE.yar] [--tag TAG] [--min-severity LVL] [--format summary|json]")
+    std.sys.Stdio.eprintln("  blood-yara scan <FILE> [--rules FILE.yar] [--tag TAG] [--min-severity LVL] [--fail-on LVL] [--format summary|json|sarif|csv]")
+    std.sys.Stdio.eprintln("  blood-yara scan-dir <DIR> [--rules FILE.yar] [--tag TAG] [--min-severity LVL] [--fail-on LVL] [--format summary|json]")
     std.sys.Stdio.eprintln("  blood-yara rules [--format json]")
     std.sys.Stdio.eprintln("  blood-yara tags [--format json]")
     std.sys.Stdio.eprintln("  blood-yara explain <RULE_ID>")
@@ -188,6 +188,8 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let fmt = "summary"
     let tag_filter = ""
     let min_sev: u8 = 0u8
+    let has_fail_on = false
+    let fail_sev: u8 = 0u8
     let idx: u64 = 1u64
     loop {
         if idx >= args.len() { break }
@@ -203,6 +205,10 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
             idx += 2u64
         } else if a == "--min-severity" && idx + 1u64 < args.len() {
             min_sev = severity_rank(parse_severity(args[idx + 1u64]))
+            idx += 2u64
+        } else if a == "--fail-on" && idx + 1u64 < args.len() {
+            has_fail_on = true
+            fail_sev = severity_rank(parse_severity(args[idx + 1u64]))
             idx += 2u64
         } else if file_path.len() == 0u64 && !a.starts_with("-") {
             file_path = a.clone()
@@ -233,6 +239,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
         let as_json = std.text.ascii_lower_str(fmt) == "json"
         if as_json { out.push_str("{\"schema\":\"blood-yara-dir/v1\",\"files_scanned\":${files.len()},\"reports\":[") }
         let emitted: u64 = 0u64
+        let any_fail = false
         for fp in files {
             let fraw = try { std.sys.Fs.read(fp)? } catch { std.sys.IoError { .. } => continue }
             let rep = scan_bytes_with_rules(fraw.view_of(), fp, extra.view_of())
@@ -240,6 +247,11 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
             if rep.matches.len() > 0u64 {
                 matched_files += 1u64
                 total_hits += rep.matches.len()
+                if has_fail_on && !any_fail {
+                    any_fail = for m in rep.matches {
+                        if severity_rank(m.severity) >= fail_sev { break true }
+                    } else { false }
+                }
                 if as_json {
                     if emitted > 0u64 { out.push_byte(44u8) }
                     out.push_str(emit_json(rep))
@@ -255,7 +267,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
             out.push_str("Scanned ${files.len()} file(s); matched_files=${matched_files} total_matches=${total_hits}\n")
         }
         let _ = try { write_stdout_str(std.text.from_utf8_lossy(out.view_of()))? } catch { std.sys.IoError { .. } => return 1u8 }
-        return 0u8
+        return if any_fail { 3u8 } else { 0u8 }
     }
     let raw = try { std.sys.Fs.read(file_path)? } catch { std.sys.IoError { .. } => {
         std.sys.Stdio.eprintln("blood-yara: failed to read '$file_path'")
@@ -269,7 +281,14 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
             if s.len() > 0u64 && !s.ends_with("\n") {
                 let _ = try { write_stdout_str("\n")? } catch { std.sys.IoError { .. } => return 1u8 }
             }
-            0u8
+            if has_fail_on {
+                let tripped = for m in report.matches {
+                    if severity_rank(m.severity) >= fail_sev { break true }
+                } else { false }
+                if tripped { 3u8 } else { 0u8 }
+            } else {
+                0u8
+            }
         }
         .Err(e) => {
             std.sys.Stdio.eprintln("blood-yara: $e")

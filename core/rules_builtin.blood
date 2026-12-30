@@ -282,5 +282,101 @@ pub fn builtin_yara_rules() -> Vec<YaraRule> {
                 YaraPattern { id: "$$p1", kind: .Regex, raw: "(curl|wget)\\s+.*\\|\\s*(ba)?sh", nocase: true, wide: false, ascii: true, fullword: false, xor_scan: false },
             ]
         },
+        YaraRule {
+            id: "BYARA-025", name: "Cobalt Strike Beacon / Malleable Markers", severity: .Critical
+            tags: ["attack.command-and-control", "attack.t1071.001", "c2"]
+            description: "Contains strings typical of Cobalt Strike beacon staging, named pipes, or reflective loaders."
+            remediation: "Isolate host immediately, acquire volatile memory, and block destination C2 profiles/JA4."
+            require_format: "", min_matches: 1u64, min_entropy: 0.0, condition: "1 of them"
+            patterns: [
+                YaraPattern { id: "$$cs1", kind: .Literal, raw: "beacon.dll", nocase: true, wide: true, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$cs2", kind: .Literal, raw: "beacon.x64.dll", nocase: true, wide: true, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$cs3", kind: .Literal, raw: "\\\\.\\pipe\\msagent_", nocase: true, wide: true, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$cs4", kind: .Literal, raw: "%s as %s\\%s: %d", nocase: false, wide: false, ascii: true, fullword: false, xor_scan: false },
+            ]
+        },
+        YaraRule {
+            id: "BYARA-026", name: "SharpHound / BloodHound AD Collector", severity: .High
+            tags: ["attack.discovery", "attack.t1087.002", "windows"]
+            description: "Matches Active Directory graphing/collection markers from SharpHound or BloodHound."
+            remediation: "Review LDAP query logs and verify whether an authorized assessment is underway."
+            require_format: "", min_matches: 1u64, min_entropy: 0.0, condition: "1 of them"
+            patterns: [
+                YaraPattern { id: "$$bh1", kind: .Literal, raw: "Invoke-BloodHound", nocase: true, wide: true, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$bh2", kind: .Literal, raw: "SharpHound.exe", nocase: true, wide: true, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$bh3", kind: .Literal, raw: "CollectionMethod", nocase: false, wide: true, ascii: true, fullword: false, xor_scan: false },
+            ]
+        },
+        YaraRule {
+            id: "BYARA-027", name: "Rubeus / Mimikatz Extended Markers", severity: .Critical
+            tags: ["attack.credential-access", "attack.t1558.003", "attack.t1003.001"]
+            description: "Matches Rubeus ticket-abuse commands or Mimikatz privilege/sekurlsa modules."
+            remediation: "Rotate compromised tickets/hashes (double-reset krbtgt if domain-wide) and isolate endpoint."
+            require_format: "", min_matches: 1u64, min_entropy: 0.0, condition: "1 of them"
+            patterns: [
+                YaraPattern { id: "$$rk1", kind: .Literal, raw: "sekurlsa::logonpasswords", nocase: true, wide: true, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$rk2", kind: .Literal, raw: "asktgt /user:", nocase: true, wide: true, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$rk3", kind: .Literal, raw: "lsadump::dcsync", nocase: true, wide: true, ascii: true, fullword: false, xor_scan: false },
+            ]
+        },
+        YaraRule {
+            id: "BYARA-028", name: "Impacket Remote Execution / Dump Suite", severity: .High
+            tags: ["attack.lateral-movement", "attack.t1021.002", "python"]
+            description: "Matches Impacket lateral movement and credential dumping tool markers."
+            remediation: "Audit SMB/WMI/DCOM admin logons and restrict east-west administrative access."
+            require_format: "", min_matches: 1u64, min_entropy: 0.0, condition: "1 of them"
+            patterns: [
+                YaraPattern { id: "$$ip1", kind: .Literal, raw: "secretsdump.py", nocase: true, wide: false, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$ip2", kind: .Literal, raw: "wmiexec.py", nocase: true, wide: false, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$ip3", kind: .Literal, raw: "smbexec.py", nocase: true, wide: false, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$ip4", kind: .Literal, raw: "psexec.py", nocase: true, wide: false, ascii: true, fullword: false, xor_scan: false },
+            ]
+        },
+        YaraRule {
+            id: "BYARA-029", name: "Havoc / Mythic / BruteRatel C2 Markers", severity: .Critical
+            tags: ["attack.command-and-control", "attack.t1071", "c2"]
+            description: "Matches agent/payload identifiers associated with Havoc Demon, Mythic, or BruteRatel."
+            remediation: "Quarantine binary, capture memory/PCAP, and block associated infrastructure."
+            require_format: "", min_matches: 1u64, min_entropy: 0.0, condition: "1 of them"
+            patterns: [
+                YaraPattern { id: "$$hm1", kind: .Literal, raw: "DemonInit", nocase: false, wide: false, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$hm2", kind: .Literal, raw: "mythic_agent", nocase: true, wide: false, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$hm3", kind: .Literal, raw: "badger_x64", nocase: true, wide: false, ascii: true, fullword: false, xor_scan: false },
+            ]
+        },
+        YaraRule {
+            id: "BYARA-030", name: "Linux eBPF / Hook Rootkit Indicators", severity: .High
+            tags: ["attack.persistence", "attack.t1014", "linux"]
+            description: "Combines LD_PRELOAD or eBPF hook markers with hiding/syscall hooking terms."
+            remediation: "Inspect loaded BPF programs (`bpftool prog list`), /etc/ld.so.preload, and kernel modules."
+            require_format: "", min_matches: 1u64, min_entropy: 0.0, condition: "1 of them"
+            patterns: [
+                YaraPattern { id: "$$lk1", kind: .Literal, raw: "bpf_probe_write_user", nocase: false, wide: false, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$lk2", kind: .Literal, raw: "kprobe/sys_getdents", nocase: false, wide: false, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$lk3", kind: .Literal, raw: "LD_PRELOAD=", nocase: false, wide: false, ascii: true, fullword: false, xor_scan: false },
+            ]
+        },
+        YaraRule {
+            id: "BYARA-031", name: "Cloud Instance Metadata Credential Access", severity: .High
+            tags: ["attack.credential-access", "attack.t1552.005", "cloud"]
+            description: "References cloud IMDS endpoints (AWS/GCP/Azure) used for token/credential harvesting."
+            remediation: "Enforce IMDSv2 hop limits, metadata headers, and least-privilege instance IAM roles."
+            require_format: "", min_matches: 1u64, min_entropy: 0.0, condition: "1 of them"
+            patterns: [
+                YaraPattern { id: "$$im1", kind: .Literal, raw: "169.254.169.254/latest/meta-data", nocase: true, wide: false, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$im2", kind: .Literal, raw: "metadata.google.internal/computeMetadata", nocase: true, wide: false, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$im3", kind: .Literal, raw: "169.254.169.254/metadata/identity", nocase: true, wide: false, ascii: true, fullword: false, xor_scan: false },
+            ]
+        },
+        YaraRule {
+            id: "BYARA-032", name: "SSH Authorized Keys Persistence", severity: .Medium
+            tags: ["attack.persistence", "attack.t1098.004", "linux"]
+            description: "Writes SSH public key material into ~/.ssh/authorized_keys for persistent access."
+            remediation: "Audit authorized_keys across user and root home directories and enforce certificate-based SSH."
+            require_format: "", min_matches: 1u64, min_entropy: 0.0, condition: "1 of them"
+            patterns: [
+                YaraPattern { id: "$$ak1", kind: .Literal, raw: ".ssh/authorized_keys", nocase: false, wide: false, ascii: true, fullword: false, xor_scan: false },
+            ]
+        },
     ]
 }
