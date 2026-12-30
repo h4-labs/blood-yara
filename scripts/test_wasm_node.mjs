@@ -39,10 +39,10 @@ async function runCall(inputBytes, filename, fmt) {
 }
 
 const rulesOut = JSON.parse(await runCall(new Uint8Array(0), "rules", "rules"));
-assert.equal(rulesOut.rules.length, 32);
+assert.equal(rulesOut.rules.length, 36);
 const tagsOut = JSON.parse(await runCall(new Uint8Array(0), "tags", "tags"));
 assert.ok(tagsOut.tags.length >= 5);
-console.log(`PASS [2/4]: rules JSON (32 BYARA rules, ${tagsOut.tags.length} tags)`);
+console.log(`PASS [2/4]: rules JSON (36 BYARA rules, ${tagsOut.tags.length} tags)`);
 
 const benign = new TextEncoder().encode("hello clean world");
 const benignOut = JSON.parse(await runCall(benign, "clean.txt", "json"));

@@ -378,5 +378,51 @@ pub fn builtin_yara_rules() -> Vec<YaraRule> {
                 YaraPattern { id: "$$ak1", kind: .Literal, raw: ".ssh/authorized_keys", nocase: false, wide: false, ascii: true, fullword: false, xor_scan: false },
             ]
         },
+        YaraRule {
+            id: "BYARA-033", name: "Sliver C2 Implant Markers", severity: .Critical
+            tags: ["attack.command-and-control", "attack.t1071", "c2"]
+            description: "Detects distinctive Sliver Go C2 implant protobuf/implant symbols or beacon registration strings."
+            remediation: "Isolate the host, capture memory/PCAP evidence, and block associated C2 endpoints and certificates."
+            require_format: "", min_matches: 1u64, min_entropy: 0.0, condition: "1 of them"
+            patterns: [
+                YaraPattern { id: "$$sl1", kind: .Literal, raw: "sliverpb.Register", nocase: false, wide: false, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$sl2", kind: .Literal, raw: "bishopfox/sliver/implant", nocase: true, wide: false, ascii: true, fullword: false, xor_scan: false },
+            ]
+        },
+        YaraRule {
+            id: "BYARA-034", name: "Anti-Analysis / Sandbox Evasion Strings", severity: .Medium
+            tags: ["attack.defense-evasion", "attack.t1497.001"]
+            description: "References hypervisor or debugger artifacts commonly used to evade sandboxes and dynamic analysis."
+            remediation: "Inspect binary provenance and detonate in hardened instrumentation if unexpected for the target package."
+            require_format: "", min_matches: 2u64, min_entropy: 0.0, condition: "2 of them"
+            patterns: [
+                YaraPattern { id: "$$aa1", kind: .Literal, raw: "VBoxGuest", nocase: true, wide: false, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$aa2", kind: .Literal, raw: "SbieDll.dll", nocase: true, wide: false, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$aa3", kind: .Literal, raw: "IsDebuggerPresent", nocase: false, wide: false, ascii: true, fullword: false, xor_scan: false },
+            ]
+        },
+        YaraRule {
+            id: "BYARA-035", name: "CI/CD Secret Exfiltration Pattern", severity: .High
+            tags: ["attack.credential-access", "attack.t1552", "supply-chain"]
+            description: "Detects workflow/script patterns piping CI secret variables or GITHUB_TOKEN over curl/wget."
+            remediation: "Rotate exposed CI secrets, pin third-party Actions to full SHAs, and restrict outbound egress from runners."
+            require_format: "", min_matches: 1u64, min_entropy: 0.0, condition: "1 of them"
+            patterns: [
+                YaraPattern { id: "$$ci1", kind: .Regex, raw: r"curl\s+.*(secrets\.|GITHUB_TOKEN)", nocase: true, wide: false, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$ci2", kind: .Regex, raw: r"wget\s+.*(secrets\.|GITHUB_TOKEN)", nocase: true, wide: false, ascii: true, fullword: false, xor_scan: false },
+            ]
+        },
+        YaraRule {
+            id: "BYARA-036", name: "Kubernetes / etcd Credential Access", severity: .High
+            tags: ["attack.credential-access", "attack.t1552.007", "cloud", "k8s"]
+            description: "References Kubernetes service-account tokens, admin kubeconfigs, or direct etcd secret paths."
+            remediation: "Disable automountServiceAccountToken where unnecessary and restrict RBAC and etcd client-cert access."
+            require_format: "", min_matches: 1u64, min_entropy: 0.0, condition: "1 of them"
+            patterns: [
+                YaraPattern { id: "$$k1", kind: .Literal, raw: "/var/run/secrets/kubernetes.io/serviceaccount/token", nocase: false, wide: false, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$k2", kind: .Literal, raw: "/etc/kubernetes/admin.conf", nocase: false, wide: false, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$k3", kind: .Literal, raw: "/registry/secrets/", nocase: false, wide: false, ascii: true, fullword: false, xor_scan: false },
+            ]
+        },
     ]
 }
