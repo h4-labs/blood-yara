@@ -424,5 +424,53 @@ pub fn builtin_yara_rules() -> Vec<YaraRule> {
                 YaraPattern { id: "$$k3", kind: .Literal, raw: "/registry/secrets/", nocase: false, wide: false, ascii: true, fullword: false, xor_scan: false },
             ]
         },
+        YaraRule {
+            id: "BYARA-037", name: "Linux Dynamic Loader Preload Hijack Indicators", severity: .High
+            tags: ["attack.persistence", "attack.t1574.006", "linux", "loader"]
+            description: "References /etc/ld.so.preload, LD_PRELOAD, or DF_1_INTERPOSE dynamic loader hijacking surfaces."
+            remediation: "Audit /etc/ld.so.preload, process environments, and DT_FLAGS_1 linker flags on flagged ELF binaries."
+            require_format: "", min_matches: 1u64, min_entropy: 0.0, condition: "1 of them"
+            patterns: [
+                YaraPattern { id: "$$ld1", kind: .Literal, raw: "/etc/ld.so.preload", nocase: false, wide: false, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$ld2", kind: .Literal, raw: "LD_PRELOAD=", nocase: false, wide: false, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$ld3", kind: .Literal, raw: "DF_1_INTERPOSE", nocase: false, wide: false, ascii: true, fullword: false, xor_scan: false },
+            ]
+        },
+        YaraRule {
+            id: "BYARA-038", name: "AI Coding Agent Credential Path References", severity: .High
+            tags: ["attack.credential-access", "attack.t1552.001", "secret", "supply-chain"]
+            description: "References credential/auth token paths used by developer AI coding CLIs and IDE agents."
+            remediation: "Verify why the artifact accesses developer agent auth stores; rotate exposed tokens if unexpected."
+            require_format: "", min_matches: 2u64, min_entropy: 0.0, condition: "2 of them"
+            patterns: [
+                YaraPattern { id: "$$ag1", kind: .Literal, raw: ".claude.json", nocase: false, wide: false, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$ag2", kind: .Literal, raw: ".codex/auth.json", nocase: false, wide: false, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$ag3", kind: .Literal, raw: ".gemini/oauth_creds.json", nocase: false, wide: false, ascii: true, fullword: false, xor_scan: false },
+            ]
+        },
+        YaraRule {
+            id: "BYARA-039", name: "macOS DYLD Injection Environment Markers", severity: .Medium
+            tags: ["attack.defense-evasion", "attack.t1574.006", "macos", "loader"]
+            description: "References macOS dynamic linker injection variables such as DYLD_INSERT_LIBRARIES."
+            remediation: "Confirm hardened runtime and library validation are enabled without allow-dyld-environment-variables."
+            require_format: "", min_matches: 1u64, min_entropy: 0.0, condition: "1 of them"
+            patterns: [
+                YaraPattern { id: "$$dy1", kind: .Literal, raw: "DYLD_INSERT_LIBRARIES", nocase: false, wide: false, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$dy2", kind: .Literal, raw: "DYLD_FORCE_FLAT_NAMESPACE", nocase: false, wide: false, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$dy3", kind: .Literal, raw: "DYLD_FRAMEWORK_PATH", nocase: false, wide: false, ascii: true, fullword: false, xor_scan: false },
+            ]
+        },
+        YaraRule {
+            id: "BYARA-040", name: "Reflective .NET Assembly Loading Indicators", severity: .High
+            tags: ["attack.defense-evasion", "attack.t1620", "dotnet"]
+            description: "Combines managed reflective assembly loading markers with executable memory modification APIs."
+            remediation: "Inspect managed IL and native code paths with static RE tooling and enforce AMSI/WDAC policies."
+            require_format: "", min_matches: 2u64, min_entropy: 0.0, condition: "2 of them"
+            patterns: [
+                YaraPattern { id: "$$dn1", kind: .Literal, raw: "Assembly.Load", nocase: true, wide: false, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$dn2", kind: .Literal, raw: "VirtualProtect", nocase: false, wide: false, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$dn3", kind: .Literal, raw: "System.Reflection.Assembly", nocase: true, wide: false, ascii: true, fullword: false, xor_scan: false },
+            ]
+        },
     ]
 }
