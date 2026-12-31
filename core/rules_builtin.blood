@@ -472,5 +472,54 @@ pub fn builtin_yara_rules() -> Vec<YaraRule> {
                 YaraPattern { id: "$$dn3", kind: .Literal, raw: "System.Reflection.Assembly", nocase: true, wide: false, ascii: true, fullword: false, xor_scan: false },
             ]
         },
+        YaraRule {
+            id: "BYARA-041", name: ".NET COR_PROFILER Hijack Indicators", severity: .High
+            tags: ["attack.persistence", "attack.t1574.012", "dotnet"]
+            description: "References .NET CLR profiling hijack environment variables used to load unmanaged DLLs into managed processes."
+            remediation: "Audit COR_ENABLE_PROFILING and COR_PROFILER registry/environment keys and verify profiler DLL signatures."
+            require_format: "", min_matches: 2u64, min_entropy: 0.0, condition: "2 of them"
+            patterns: [
+                YaraPattern { id: "$$cp1", kind: .Literal, raw: "COR_ENABLE_PROFILING", nocase: false, wide: false, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$cp2", kind: .Literal, raw: "COR_PROFILER", nocase: false, wide: false, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$cp3", kind: .Literal, raw: "COR_PROFILER_PATH", nocase: false, wide: false, ascii: true, fullword: false, xor_scan: false },
+            ]
+        },
+        YaraRule {
+            id: "BYARA-042", name: "User-Mode ETW/AMSI Telemetry Hook Targets", severity: .High
+            tags: ["attack.defense-evasion", "attack.t1562.001", "windows"]
+            description: "Co-occurs user-mode telemetry API names frequently targeted for in-memory ETW or AMSI patching."
+            remediation: "Inspect process memory protections for patched ntdll/amsi exports and correlate with script-block logging gaps."
+            require_format: "", min_matches: 2u64, min_entropy: 0.0, condition: "2 of them"
+            patterns: [
+                YaraPattern { id: "$$et1", kind: .Literal, raw: "EtwEventWrite", nocase: false, wide: false, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$et2", kind: .Literal, raw: "NtTraceEvent", nocase: false, wide: false, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$et3", kind: .Literal, raw: "AmsiScanBuffer", nocase: false, wide: false, ascii: true, fullword: false, xor_scan: false },
+            ]
+        },
+        YaraRule {
+            id: "BYARA-043", name: "Browser Native Messaging Persistence Markers", severity: .High
+            tags: ["attack.persistence", "attack.t1547.001", "browser"]
+            description: "References browser native-messaging host manifests that allow extensions to launch local executables."
+            remediation: "Audit NativeMessagingHosts registry/plist/JSON manifests and restrict allowed_origins to approved extension IDs."
+            require_format: "", min_matches: 2u64, min_entropy: 0.0, condition: "2 of them"
+            patterns: [
+                YaraPattern { id: "$$nm1", kind: .Literal, raw: "NativeMessagingHosts", nocase: false, wide: false, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$nm2", kind: .Literal, raw: "allowed_origins", nocase: false, wide: false, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$nm3", kind: .Literal, raw: "chrome-extension://", nocase: false, wide: false, ascii: true, fullword: false, xor_scan: false },
+            ]
+        },
+        YaraRule {
+            id: "BYARA-044", name: "Browser Credential Store Path References", severity: .Medium
+            tags: ["attack.credential-access", "attack.t1555.003", "browser"]
+            description: "References Chromium or Firefox local credential database filenames commonly targeted by infostealers."
+            remediation: "Check whether the binary legitimately accesses browser profiles and monitor file reads on profile credential stores."
+            require_format: "", min_matches: 2u64, min_entropy: 0.0, condition: "2 of them"
+            patterns: [
+                YaraPattern { id: "$$bc1", kind: .Literal, raw: "Login Data", nocase: false, wide: false, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$bc2", kind: .Literal, raw: "Local State", nocase: false, wide: false, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$bc3", kind: .Literal, raw: "logins.json", nocase: false, wide: false, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$bc4", kind: .Literal, raw: "key4.db", nocase: false, wide: false, ascii: true, fullword: false, xor_scan: false },
+            ]
+        },
     ]
 }
