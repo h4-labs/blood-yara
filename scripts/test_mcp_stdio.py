@@ -37,7 +37,7 @@ assert len(rep["matches"]) >= 1
 meta = json.loads(by_id[4]["result"]["content"][0]["text"])
 assert "sha256_16" in meta
 rules = json.loads(by_id[5]["result"]["content"][0]["text"])
-assert len(rules["rules"]) == 44
+assert len(rules["rules"]) == 48
 tags = json.loads(by_id[6]["result"]["content"][0]["text"])
 assert len(tags["tags"]) >= 5
 assert "BYARA-001" in by_id[7]["result"]["content"][0]["text"]
