@@ -1,0 +1,97 @@
+name: "blood-yara"
+description: "Offline YARA-subset scanner with linear-time Thompson NFA regexes, 48 MITRE-tagged rules, entropy triage, and SARIF 2.1.0 output in pure Blood."
+author: "h4-labs"
+branding:
+  icon: "search"
+  color: "red"
+
+inputs:
+  path:
+    description: "File or directory to scan"
+    required: true
+  version:
+    description: "blood-yara release tag to download (SHA-256 verified)"
+    required: false
+    default: "v0.7.0"
+  format:
+    description: "Output format: summary|json|sarif|csv"
+    required: false
+    default: "sarif"
+  output:
+    description: "Output file path"
+    required: false
+    default: "blood-yara.sarif"
+  rules:
+    description: "Optional custom .yar rules file"
+    required: false
+    default: ""
+  tag:
+    description: "Optional MITRE/rule tag filter"
+    required: false
+    default: ""
+  min-severity:
+    description: "Optional minimum severity: info|low|medium|high|critical"
+    required: false
+    default: ""
+  fail-on:
+    description: "Optional severity gate: info|low|medium|high|critical"
+    required: false
+    default: ""
+
+outputs:
+  report-path:
+    description: "Path to generated report"
+    value: ${{ steps.run-yara.outputs.report_path }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Install blood-yara (SHA-256 verified)
+      shell: bash
+      env:
+        VER: ${{ inputs.version }}
+      run: |
+        set -euo pipefail
+        ARCH=$(uname -m)
+        case "$ARCH" in
+          x86_64)  TARGET="linux-x86_64" ;;
+          aarch64) TARGET="linux-arm64" ;;
+          *) echo "blood-yara: unsupported runner arch $ARCH" >&2; exit 1 ;;
+        esac
+        ARCHIVE="blood-yara-${VER}-${TARGET}.tar.gz"
+        BASE="https://github.com/h4-labs/blood-yara/releases/download/${VER}"
+        TMP=$(mktemp -d)
+        curl -fsSL "$BASE/$ARCHIVE" -o "$TMP/$ARCHIVE"
+        curl -fsSL "$BASE/SHA256SUMS.txt" -o "$TMP/SHA256SUMS.txt"
+        (cd "$TMP" && grep "  ${ARCHIVE}$" SHA256SUMS.txt | sha256sum -c - && tar -xzf "$ARCHIVE")
+        mkdir -p "$HOME/.local/bin"
+        install -m 0755 "$TMP/blood-yara" "$HOME/.local/bin/blood-yara"
+        rm -rf "$TMP"
+        echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+    - id: run-yara
+      name: Run blood-yara
+      shell: bash
+      env:
+        TARGET: ${{ inputs.path }}
+        FMT: ${{ inputs.format }}
+        OUT: ${{ inputs.output }}
+        RULES: ${{ inputs.rules }}
+        TAG_FILTER: ${{ inputs.tag }}
+        MIN_SEV: ${{ inputs.min-severity }}
+        FAIL_ON: ${{ inputs.fail-on }}
+      run: |
+        set -euo pipefail
+        SUB="scan"
+        [ -d "$TARGET" ] && SUB="scan-dir"
+        ARGS=("$SUB" "$TARGET" --format "$FMT")
+        [ -n "$RULES" ] && ARGS+=(--rules "$RULES")
+        [ -n "$TAG_FILTER" ] && ARGS+=(--tag "$TAG_FILTER")
+        [ -n "$MIN_SEV" ] && ARGS+=(--min-severity "$MIN_SEV")
+        [ -n "$FAIL_ON" ] && ARGS+=(--fail-on "$FAIL_ON")
+        echo "report_path=$OUT" >> "$GITHUB_OUTPUT"
+        set +e
+        "$HOME/.local/bin/blood-yara" "${ARGS[@]}" > "$OUT"
+        RC=$?
+        set -e
+        exit $RC
