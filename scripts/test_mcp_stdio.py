@@ -8,14 +8,14 @@ BIN = sys.argv[1]
 SAMPLE = sys.argv[2]
 
 reqs = [
-    {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-11-25"}},
+    {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2026-07-28"}},
     {"jsonrpc": "2.0", "method": "notifications/initialized"},
     {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
     {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "yara_scan", "arguments": {"path": SAMPLE, "format": "json"}}},
     {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "yara_meta", "arguments": {"path": SAMPLE}}},
     {"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "yara_rules", "arguments": {}}},
     {"jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": {"name": "yara_tags", "arguments": {}}},
-    {"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": "yara_explain_rule", "arguments": {"rule_id": "BYARA-001"}}},
+    {"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": "yara_explain_rule", "arguments": {"rule_id": "BYARA-052"}}},
     {"jsonrpc": "2.0", "id": 8, "method": "tools/call", "params": {"name": "yara_verify_models", "arguments": {}}},
     {"jsonrpc": "2.0", "id": 9, "method": "tools/call", "params": {"name": "yara_sarif", "arguments": {"path": SAMPLE}}},
     {"jsonrpc": "2.0", "id": 10, "method": "tools/call", "params": {"name": "yara_nope", "arguments": {}}},
@@ -37,10 +37,11 @@ assert len(rep["matches"]) >= 1
 meta = json.loads(by_id[4]["result"]["content"][0]["text"])
 assert "sha256_16" in meta
 rules = json.loads(by_id[5]["result"]["content"][0]["text"])
-assert len(rules["rules"]) == 48
+assert len(rules["rules"]) == 52
 tags = json.loads(by_id[6]["result"]["content"][0]["text"])
 assert len(tags["tags"]) >= 5
-assert "BYARA-001" in by_id[7]["result"]["content"][0]["text"]
+assert "BYARA-052" in by_id[7]["result"]["content"][0]["text"]
+assert by_id[1]["result"]["protocolVersion"] == "2026-07-28"
 vm = json.loads(by_id[8]["result"]["content"][0]["text"])
 assert vm["ok"] is True
 assert all(m["mutant_caught"] is True for m in vm["models"])

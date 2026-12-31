@@ -1,6 +1,6 @@
 // Pure data model for blood-yara (deps: [], caps: []).
 
-pub const VERSION: str = "0.7.0"
+pub const VERSION: str = "0.8.0"
 
 @derive(Copy, Eq, Show)
 pub enum Severity {

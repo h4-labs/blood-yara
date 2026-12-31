@@ -569,5 +569,59 @@ pub fn builtin_yara_rules() -> Vec<YaraRule> {
                 YaraPattern { id: "$$wm3", kind: .Literal, raw: "FilterToConsumerBinding", nocase: false, wide: false, ascii: true, fullword: false, xor_scan: false },
             ]
         },
+        YaraRule {
+            id: "BYARA-049", name: "WinRM & DCOM Lateral Execution Markers", severity: .High
+            tags: ["attack.lateral-movement", "attack.t1021.006", "attack.t1021.003", "windows"]
+            description: "References WinRM remoting or DCOM automation primitives commonly used for lateral movement."
+            remediation: "Restrict WinRM/DCOM to bastion hosts, enforce Kerberos/HTTPS WinRM (5986), and audit remote session logs."
+            require_format: "", min_matches: 2u64, min_entropy: 0.0, condition: "2 of them"
+            patterns: [
+                YaraPattern { id: "$$wd1", kind: .Literal, raw: "Invoke-Command", nocase: true, wide: false, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$wd2", kind: .Literal, raw: "Enter-PSSession", nocase: true, wide: false, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$wd3", kind: .Literal, raw: "MMC20.Application", nocase: true, wide: false, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$wd4", kind: .Literal, raw: "ShellBrowserWindow", nocase: true, wide: false, ascii: true, fullword: false, xor_scan: false },
+            ]
+        },
+        YaraRule {
+            id: "BYARA-050", name: "SAM / SECURITY / NTDS Registry Hive Dump Markers", severity: .Critical
+            tags: ["attack.credential-access", "attack.t1003.002", "attack.t1003.003", "windows"]
+            description: "References registry hive export or NTDS database extraction primitives associated with offline credential dumping."
+            remediation: "Alert on reg save against HKLM\\SAM/SECURITY/SYSTEM and ntdsutil IFM invocations; restrict Domain Admin and backup privileges."
+            require_format: "", min_matches: 2u64, min_entropy: 0.0, condition: "2 of them"
+            patterns: [
+                YaraPattern { id: "$$hv1", kind: .Literal, raw: "reg save", nocase: true, wide: false, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$hv2", kind: .Literal, raw: "hklm\\sam", nocase: true, wide: false, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$hv3", kind: .Literal, raw: "hklm\\security", nocase: true, wide: false, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$hv4", kind: .Literal, raw: "ntdsutil", nocase: true, wide: false, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$hv5", kind: .Literal, raw: "ntds.dit", nocase: true, wide: false, ascii: true, fullword: false, xor_scan: false },
+            ]
+        },
+        YaraRule {
+            id: "BYARA-051", name: "Kubernetes & Elasticsearch API Exposure Markers", severity: .High
+            tags: ["attack.credential-access", "attack.discovery", "attack.t1552.007", "cloud", "kubernetes"]
+            description: "References sensitive Kubernetes secrets/service-account token paths or unauthenticated Elasticsearch bulk read endpoints."
+            remediation: "Disable anonymous Kubernetes API access, bind Elasticsearch to private TLS endpoints with RBAC, and rotate exposed tokens."
+            require_format: "", min_matches: 2u64, min_entropy: 0.0, condition: "2 of them"
+            patterns: [
+                YaraPattern { id: "$$ke1", kind: .Literal, raw: "/api/v1/secrets", nocase: false, wide: false, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$ke2", kind: .Literal, raw: "serviceaccount/token", nocase: false, wide: false, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$ke3", kind: .Literal, raw: "/_cat/indices", nocase: false, wide: false, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$ke4", kind: .Literal, raw: "/_all/_search", nocase: false, wide: false, ascii: true, fullword: false, xor_scan: false },
+            ]
+        },
+        YaraRule {
+            id: "BYARA-052", name: "Unsafe ELF RPATH & Mach-O Linker Hijack Markers", severity: .High
+            tags: ["attack.persistence", "attack.privilege-escalation", "attack.t1574.006", "linux", "macos"]
+            description: "Combines legacy dynamic-linker search-path or Mach-O linker-option directives with writable staging paths or upward dylib loads."
+            remediation: "Replace DT_RPATH with absolute DT_RUNPATH entries, strip unused LC_LINKER_OPTION/upward dylib loads, and remove writable search paths."
+            require_format: "", min_matches: 2u64, min_entropy: 0.0, condition: "2 of them"
+            patterns: [
+                YaraPattern { id: "$$rp1", kind: .Literal, raw: "DT_RPATH", nocase: false, wide: false, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$rp2", kind: .Literal, raw: "LD_RUN_PATH", nocase: false, wide: false, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$rp3", kind: .Literal, raw: "LC_LINKER_OPTION", nocase: false, wide: false, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$rp4", kind: .Literal, raw: "LC_LOAD_UPWARD_DYLIB", nocase: false, wide: false, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$rp5", kind: .Literal, raw: "/dev/shm/", nocase: false, wide: false, ascii: true, fullword: false, xor_scan: false },
+            ]
+        },
     ]
 }

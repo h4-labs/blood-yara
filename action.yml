@@ -1,5 +1,5 @@
 name: "blood-yara"
-description: "Offline YARA-subset scanner with linear-time Thompson NFA regexes, 48 MITRE-tagged rules, entropy triage, and SARIF 2.1.0 output in pure Blood."
+description: "Offline YARA-subset scanner with linear-time Thompson NFA regexes, 52 MITRE-tagged rules, entropy triage, and SARIF 2.1.0 output in pure Blood."
 author: "h4-labs"
 branding:
   icon: "search"
@@ -12,7 +12,7 @@ inputs:
   version:
     description: "blood-yara release tag to download (SHA-256 verified)"
     required: false
-    default: "v0.7.0"
+    default: "v0.8.0"
   format:
     description: "Output format: summary|json|sarif|csv"
     required: false
