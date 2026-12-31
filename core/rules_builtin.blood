@@ -521,5 +521,53 @@ pub fn builtin_yara_rules() -> Vec<YaraRule> {
                 YaraPattern { id: "$$bc4", kind: .Literal, raw: "key4.db", nocase: false, wide: false, ascii: true, fullword: false, xor_scan: false },
             ]
         },
+        YaraRule {
+            id: "BYARA-045", name: "Windows Named-Pipe Token Impersonation Markers", severity: .High
+            tags: ["attack.privilege-escalation", "attack.t1134.001", "windows"]
+            description: "References Windows named-pipe creation paired with token impersonation APIs commonly used in Potato-class privilege escalation."
+            remediation: "Inspect service accounts holding SeImpersonatePrivilege, audit unexpected named pipes, and verify binary provenance."
+            require_format: "", min_matches: 2u64, min_entropy: 0.0, condition: "2 of them"
+            patterns: [
+                YaraPattern { id: "$$tp1", kind: .Literal, raw: "ImpersonateNamedPipeClient", nocase: false, wide: false, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$tp2", kind: .Literal, raw: "CreateNamedPipeW", nocase: false, wide: false, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$tp3", kind: .Literal, raw: "SeImpersonatePrivilege", nocase: false, wide: false, ascii: true, fullword: false, xor_scan: false },
+            ]
+        },
+        YaraRule {
+            id: "BYARA-046", name: "Linux io_uring / memfd_create Fileless Execution", severity: .High
+            tags: ["attack.defense-evasion", "attack.t1620", "linux"]
+            description: "Combines anonymous memory-file creation or io_uring setup with direct execution primitives associated with fileless Linux loaders."
+            remediation: "Correlate against execveat/memfd telemetry, restrict io_uring where unneeded, and verify signed ELF provenance."
+            require_format: "", min_matches: 2u64, min_entropy: 0.0, condition: "2 of them"
+            patterns: [
+                YaraPattern { id: "$$fu1", kind: .Literal, raw: "io_uring_setup", nocase: false, wide: false, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$fu2", kind: .Literal, raw: "memfd_create", nocase: false, wide: false, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$fu3", kind: .Literal, raw: "fexecve", nocase: false, wide: false, ascii: true, fullword: false, xor_scan: false },
+            ]
+        },
+        YaraRule {
+            id: "BYARA-047", name: "GitHub Actions OIDC & Runner Token Harvesting", severity: .Critical
+            tags: ["attack.credential-access", "attack.t1552.001", "ci-cd", "secrets"]
+            description: "References multiple GitHub Actions runtime or OIDC token environment variables commonly targeted by CI/CD supply-chain attacks."
+            remediation: "Audit workflow permissions (least-privilege id-token), rotate exposed runner tokens, and review egress logs from build steps."
+            require_format: "", min_matches: 2u64, min_entropy: 0.0, condition: "2 of them"
+            patterns: [
+                YaraPattern { id: "$$ga1", kind: .Literal, raw: "ACTIONS_ID_TOKEN_REQUEST_TOKEN", nocase: false, wide: false, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$ga2", kind: .Literal, raw: "ACTIONS_ID_TOKEN_REQUEST_URL", nocase: false, wide: false, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$ga3", kind: .Literal, raw: "ACTIONS_RUNTIME_TOKEN", nocase: false, wide: false, ascii: true, fullword: false, xor_scan: false },
+            ]
+        },
+        YaraRule {
+            id: "BYARA-048", name: "WMI Event Subscription Persistence Markers", severity: .High
+            tags: ["attack.persistence", "attack.t1546.003", "windows"]
+            description: "References Windows WMI permanent event-subscription classes used for fileless persistence."
+            remediation: "Enumerate root\\subscription __EventFilter, CommandLineEventConsumer, and __FilterToConsumerBinding instances and remove unauthorized entries."
+            require_format: "", min_matches: 2u64, min_entropy: 0.0, condition: "2 of them"
+            patterns: [
+                YaraPattern { id: "$$wm1", kind: .Literal, raw: "__EventFilter", nocase: false, wide: false, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$wm2", kind: .Literal, raw: "CommandLineEventConsumer", nocase: false, wide: false, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$wm3", kind: .Literal, raw: "FilterToConsumerBinding", nocase: false, wide: false, ascii: true, fullword: false, xor_scan: false },
+            ]
+        },
     ]
 }
