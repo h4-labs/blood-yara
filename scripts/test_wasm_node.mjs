@@ -39,10 +39,10 @@ async function runCall(inputBytes, filename, fmt) {
 }
 
 const rulesOut = JSON.parse(await runCall(new Uint8Array(0), "rules", "rules"));
-assert.equal(rulesOut.rules.length, 52);
+assert.equal(rulesOut.rules.length, 56);
 const tagsOut = JSON.parse(await runCall(new Uint8Array(0), "tags", "tags"));
 assert.ok(tagsOut.tags.length >= 5);
-console.log(`PASS [2/4]: rules JSON (52 BYARA rules, ${tagsOut.tags.length} tags)`);
+console.log(`PASS [2/4]: rules JSON (56 BYARA rules, ${tagsOut.tags.length} tags)`);
 
 const benign = new TextEncoder().encode("hello clean world");
 const benignOut = JSON.parse(await runCall(benign, "clean.txt", "json"));
@@ -56,6 +56,8 @@ if (samplePath && fs.existsSync(samplePath)) {
   assert.ok(rep.matches.length >= 1, "expected at least 1 match on sample");
   const sarif = JSON.parse(await runCall(sample, samplePath, "sarif"));
   assert.equal(sarif.version, "2.1.0");
+  const junit = await runCall(sample, samplePath, "junit");
+  assert.ok(junit.includes("<testsuites name=\"blood-yara\">") && junit.includes("</testsuites>"));
   const html = await runCall(sample, samplePath, "html");
   assert.ok(html.includes("default-src 'none'; style-src 'unsafe-inline';") && html.includes("<svg") && !html.includes("<script"));
   console.log(`PASS [4/4]: sample scanned in 0-import wasm32 (matches=${rep.matches.length}, format=${rep.meta.format}, sarif_res=${sarif.runs[0].results.length}, html=${html.length}B)`);
@@ -63,6 +65,8 @@ if (samplePath && fs.existsSync(samplePath)) {
   const syn = new TextEncoder().encode("powershell -enc SQBFAFgA vssadmin delete shadows /all");
   const rep = JSON.parse(await runCall(syn, "drop.ps1", "json"));
   assert.ok(rep.matches.length >= 1, "expected synthetic match");
+  const junit = await runCall(syn, "drop.ps1", "junit");
+  assert.ok(junit.includes("<testsuites name=\"blood-yara\">"));
   const html = await runCall(syn, "drop.ps1", "html");
   assert.ok(html.includes("default-src 'none'; style-src 'unsafe-inline';") && html.includes("<svg") && !html.includes("<script"));
   console.log(`PASS [4/4]: synthetic payload + html dossier in 0-import wasm32 (matches=${rep.matches.length}, html=${html.length}B)`);

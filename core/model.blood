@@ -1,6 +1,6 @@
 // Pure data model for blood-yara (deps: [], caps: []).
 
-pub const VERSION: str = "0.9.1"
+pub const VERSION: str = "0.10.0"
 
 @derive(Copy, Eq, Show)
 pub enum Severity {
@@ -75,6 +75,7 @@ pub struct FileMeta {
     pub sha256_prefix: str
     pub section_count: u64
     pub high_entropy_sections: u64
+    pub rwx_sections: u64
 }
 
 @derive(Copy, Eq, Show)

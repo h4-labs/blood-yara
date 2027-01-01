@@ -1,6 +1,6 @@
 # blood-yara
 
-Zero-authority YARA-subset scanner, bounded hex/Thompson-NFA pattern engine, binary format/entropy analyzer, MITRE ATT&CK tag filter, MCP server, and offline zero-import WebAssembly workbench written in pure **Blood `0.0.28`**.
+Zero-authority YARA-subset scanner, bounded hex/Thompson-NFA pattern engine, binary format/entropy analyzer, MITRE ATT&CK tag filter, MCP server, and offline zero-import WebAssembly workbench written in pure **Blood `0.0.29`**.
 
 - **Core isolation:** `core/` and `wasm/` declare `deps: []`, `caps: []`, `test_caps: []`.
 - **Minimal CLI authority:** `cli/` declares `caps: [.Fs, .Stdio, .Env]` — zero `.Net`, zero `.Process`, zero `allow_ffi`.
