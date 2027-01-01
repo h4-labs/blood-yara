@@ -481,3 +481,22 @@ test "v0.13.0 yara diff emits SARIF 2.1.0 and XML-escaped JUnit XML" {
     let jclean = match diff_yara_report_bytes(clean.view_of(), clean.view_of(), "junit") { .Ok(s) => s, .Err(_) => { assert false; return } }
     assert jclean.contains("tests=\"1\" failures=\"0\"") && jclean.contains("name=\"DIFF-CLEAN\"")
 }
+
+test "v0.14.0 emits in-toto Statement v1 envelopes for report and diff with strict 64-hex digests" {
+    assert yd_is_hex64("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
+    assert !yd_is_hex64("0123456789ABCDEF0123456789abcdef0123456789abcdef0123456789abcdef")
+    assert !yd_is_hex64("deadbeef")
+    let base_j = std.bytes.of_str("{\"schema\":\"blood-yara-report/v1\",\"source\":\"v1.bin\",\"meta\":{\"rwx_sections\":0,\"high_entropy_sections\":0},\"matches\":[]}")
+    let head_j = std.bytes.of_str("{\"schema\":\"blood-yara-report/v1\",\"source\":\"v2.bin\",\"meta\":{\"rwx_sections\":1,\"high_entropy_sections\":0},\"matches\":[{\"rule_id\":\"BYARA-056\",\"rule_name\":\"Ldr\",\"severity\":\"critical\"}]}")
+    let it_diff = match diff_yara_report_bytes(base_j.view_of(), head_j.view_of(), "intoto") { .Ok(s) => s, .Err(_) => { assert false; return } }
+    assert it_diff.contains("\"_type\":\"https://in-toto.io/Statement/v1\"")
+    assert it_diff.contains("\"predicateType\":\"https://h4-labs.github.io/blood-yara/predicates/yara-diff/v1\"")
+    assert it_diff.contains("\"coreCaps\":[]") && it_diff.contains("\"headRwx\":1")
+    assert it_diff.contains("\"blood-yara-diff/v1:v1.bin->v2.bin\"")
+
+    let rep = scan_bytes_with_rules(std.bytes.of_str("just normal readme text"), "README.txt", [])
+    let it_rep = match render_report(rep, "intoto") { .Ok(s) => s, .Err(_) => { assert false; return } }
+    assert it_rep.contains("\"_type\":\"https://in-toto.io/Statement/v1\"")
+    assert it_rep.contains("\"predicateType\":\"https://h4-labs.github.io/blood-yara/predicates/yara-report/v1\"")
+    assert it_rep.contains("\"blood-yara-report/v1:README.txt\"") && it_rep.contains("\"coreCaps\":[]")
+}

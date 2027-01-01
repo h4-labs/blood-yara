@@ -457,17 +457,107 @@ pub fn emit_yara_diff_junit(d: YaraDiffReport) -> str {
     std.text.from_utf8_lossy(out.view_of())
 }
 
+fn yd_is_hex64(s: str) -> bool {
+    let b = std.bytes.of_str(s)
+    if b.len() != 64u64 { return false }
+    for i in 0u64..b.len() {
+        let ch = b[i]
+        let ok = (ch >= 48u8 && ch <= 57u8) || (ch >= 97u8 && ch <= 102u8)
+        if !ok { return false }
+    }
+    true
+}
+
+fn push_yara_intoto_subject(mut out: std.bytes.Bytes, first: bool, name: str, digest: str) -> bool {
+    if !yd_is_hex64(digest) { return first }
+    if !first { out.push_byte(44u8) }
+    out.push_str("{\"name\":")
+    push_json_str(mut out, name)
+    out.push_str(",\"digest\":{\"sha256\":")
+    push_json_str(mut out, digest)
+    out.push_str("}}")
+    false
+}
+
+/// Emits an in-toto Statement v1 envelope (`https://in-toto.io/Statement/v1`) for a ScanReport.
+/// Subject digest is the SHA-256 over the canonical `blood-yara-report/v1` JSON representation.
+pub fn emit_intoto_report(r: ScanReport) -> str {
+    let rep_sha = std.enc.hex_32(std.crypto.sha256(std.bytes.of_str(emit_json(r)).view_of()))
+    let out = std.bytes.Bytes.with_capacity(2048u64)
+    out.push_str("{\"_type\":\"https://in-toto.io/Statement/v1\",\"subject\":[")
+    let _ = push_yara_intoto_subject(mut out, true, "blood-yara-report/v1:${r.source_name}", rep_sha)
+    out.push_str("],\"predicateType\":\"https://h4-labs.github.io/blood-yara/predicates/yara-report/v1\",\"predicate\":{\"producer\":{\"name\":\"blood-yara\",\"version\":")
+    push_json_str(mut out, VERSION)
+    out.push_str(",\"coreCaps\":[]},\"source\":")
+    push_json_str(mut out, r.source_name)
+    out.push_str(",\"format\":")
+    push_json_str(mut out, file_format_str(r.meta.format))
+    out.push_str(",\"sizeBytes\":${r.meta.size},\"sha256Prefix\":")
+    push_json_str(mut out, r.meta.sha256_prefix)
+    out.push_str(",\"sectionCount\":${r.meta.section_count},\"rwxSections\":${r.meta.rwx_sections},\"highEntropySections\":${r.meta.high_entropy_sections},\"rulesLoaded\":${r.rules_loaded},\"matchCount\":${r.matches.len()},\"matches\":[")
+    let mlim = if r.matches.len() < 128u64 { r.matches.len() } else { 128u64 }
+    for mi in 0u64..mlim {
+        if mi > 0u64 { out.push_byte(44u8) }
+        let m = r.matches[mi]
+        out.push_str("{\"ruleId\":")
+        push_json_str(mut out, m.rule_id)
+        out.push_str(",\"ruleName\":")
+        push_json_str(mut out, m.rule_name)
+        out.push_str(",\"severity\":")
+        push_json_str(mut out, severity_str(m.severity))
+        out.push_str(",\"hitCount\":${m.hits.len()}}")
+    }
+    out.push_str("]}}")
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+/// Emits an in-toto Statement v1 envelope (`https://in-toto.io/Statement/v1`) for a YaraDiffReport.
+pub fn emit_intoto_diff(d: YaraDiffReport) -> str {
+    let diff_sha = std.enc.hex_32(std.crypto.sha256(std.bytes.of_str(emit_yara_diff_json(d)).view_of()))
+    let out = std.bytes.Bytes.with_capacity(2048u64)
+    out.push_str("{\"_type\":\"https://in-toto.io/Statement/v1\",\"subject\":[")
+    let _ = push_yara_intoto_subject(mut out, true, "blood-yara-diff/v1:${d.base_source}->${d.head_source}", diff_sha)
+    out.push_str("],\"predicateType\":\"https://h4-labs.github.io/blood-yara/predicates/yara-diff/v1\",\"predicate\":{\"producer\":{\"name\":\"blood-yara\",\"version\":")
+    push_json_str(mut out, VERSION)
+    out.push_str(",\"coreCaps\":[]},\"base\":")
+    push_json_str(mut out, d.base_source)
+    out.push_str(",\"head\":")
+    push_json_str(mut out, d.head_source)
+    out.push_str(",\"verdict\":")
+    push_json_str(mut out, d.verdict)
+    out.push_str(",\"regressionScore\":${d.regression_score},\"introducedCount\":${d.introduced_count},\"fixedCount\":${d.fixed_count},\"persistedCount\":${d.persisted_count},\"baseRwx\":${d.base_rwx},\"headRwx\":${d.head_rwx},\"baseHighEntropy\":${d.base_hi_ent},\"headHighEntropy\":${d.head_hi_ent},\"items\":[")
+    let ilim = if d.items.len() < 256u64 { d.items.len() } else { 256u64 }
+    for ii in 0u64..ilim {
+        if ii > 0u64 { out.push_byte(44u8) }
+        let it = d.items[ii]
+        out.push_str("{\"state\":")
+        push_json_str(mut out, it.state)
+        out.push_str(",\"category\":")
+        push_json_str(mut out, it.category)
+        out.push_str(",\"ruleId\":")
+        push_json_str(mut out, it.rule_id)
+        out.push_str(",\"severity\":")
+        push_json_str(mut out, it.severity)
+        out.push_str(",\"key\":")
+        push_json_str(mut out, it.key)
+        out.push_byte(125u8)
+    }
+    out.push_str("]}}")
+    std.text.from_utf8_lossy(out.view_of())
+}
+
 pub fn render_yara_diff(d: YaraDiffReport, fmt: str) -> Result<str, str> {
     match std.text.ascii_lower_str(fmt.trim().clone()) {
         "json" => .Ok(emit_yara_diff_json(d))
         "svg" => .Ok(emit_yara_diff_svg(d))
         "sarif" => .Ok(emit_yara_diff_sarif(d))
         "junit" => .Ok(emit_yara_diff_junit(d))
+        "intoto" => .Ok(emit_intoto_diff(d))
         "md" => .Ok(emit_yara_diff_md(d))
         "markdown" => .Ok(emit_yara_diff_md(d))
         "summary" => .Ok(emit_yara_diff_summary(d))
         "text" => .Ok(emit_yara_diff_summary(d))
-        _ => .Err("unsupported diff format '$fmt' (expected summary|json|md|svg|sarif|junit)")
+        _ => .Err("unsupported diff format '$fmt' (expected summary|json|md|svg|sarif|junit|intoto)")
     }
 }
 
