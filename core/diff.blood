@@ -357,15 +357,117 @@ pub fn emit_yara_diff_svg(d: YaraDiffReport) -> str {
     std.text.from_utf8_lossy(out.view_of())
 }
 
+fn yd_sarif_level(it: YaraDiffItem) -> str {
+    if it.state == "persisted" { return "warning" }
+    match std.text.ascii_lower_str(it.severity.trim().clone()) {
+        "critical" => "error"
+        "high" => "error"
+        "error" => "error"
+        "medium" => "warning"
+        "warning" => "warning"
+        _ => "note"
+    }
+}
+
+fn yd_item_fp(d: YaraDiffReport, it: YaraDiffItem) -> str {
+    let raw = "${d.base_source}|${d.head_source}|${it.category}|${it.key}"
+    std.enc.hex_32(std.crypto.sha256(std.bytes.of_str(raw).view_of()))
+}
+
+pub fn emit_yara_diff_sarif(d: YaraDiffReport) -> str {
+    let out = std.bytes.Bytes.with_capacity(2048u64)
+    out.push_str("{\"$$schema\":\"https://json.schemastore.org/sarif-2.1.0.json\",\"version\":\"2.1.0\",\"runs\":[{\"tool\":{\"driver\":{\"name\":\"blood-yara\",\"version\":")
+    push_json_str(mut out, VERSION)
+    out.push_str(",\"informationUri\":\"https://github.com/h4-labs/blood-yara\",\"rules\":[")
+    out.push_str("{\"id\":\"YARA-DIFF-INTRODUCED\",\"name\":\"IntroducedYaraFinding\",\"shortDescription\":{\"text\":\"New YARA match, RWX increase, or high-entropy packing regression in head sample\"},\"defaultConfiguration\":{\"level\":\"error\"}},")
+    out.push_str("{\"id\":\"YARA-DIFF-PERSISTED\",\"name\":\"PersistedYaraFinding\",\"shortDescription\":{\"text\":\"YARA match persisted from baseline to head sample\"},\"defaultConfiguration\":{\"level\":\"warning\"}}")
+    out.push_str("]}},\"properties\":{\"schema\":\"blood-yara-diff/v1\",\"base\":")
+    push_json_str(mut out, d.base_source)
+    out.push_str(",\"head\":")
+    push_json_str(mut out, d.head_source)
+    out.push_str(",\"verdict\":")
+    push_json_str(mut out, d.verdict)
+    out.push_str(",\"regression_score\":${d.regression_score},\"introduced_count\":${d.introduced_count},\"fixed_count\":${d.fixed_count},\"persisted_count\":${d.persisted_count},\"rwx_delta\":[${d.base_rwx},${d.head_rwx}],\"high_entropy_delta\":[${d.base_hi_ent},${d.head_hi_ent}]},\"results\":[")
+    let first = true
+    for it in d.items {
+        if it.state == "fixed" { continue }
+        if !first { out.push_byte(44u8) }
+        first = false
+        let sarif_rid = if it.state == "introduced" { "YARA-DIFF-INTRODUCED" } else { "YARA-DIFF-PERSISTED" }
+        let bstate = if it.state == "introduced" { "new" } else { "unchanged" }
+        out.push_str("{\"ruleId\":")
+        push_json_str(mut out, sarif_rid)
+        out.push_str(",\"level\":")
+        push_json_str(mut out, yd_sarif_level(it))
+        out.push_str(",\"baselineState\":")
+        push_json_str(mut out, bstate)
+        out.push_str(",\"message\":{\"text\":")
+        push_json_str(mut out, "[${it.category}/${it.severity}] ${it.label}")
+        out.push_str("},\"partialFingerprints\":{\"primaryLocationLineHash\":")
+        push_json_str(mut out, yd_item_fp(d, it))
+        out.push_str("},\"properties\":{\"state\":")
+        push_json_str(mut out, it.state)
+        out.push_str(",\"category\":")
+        push_json_str(mut out, it.category)
+        out.push_str(",\"rule_id\":")
+        push_json_str(mut out, it.rule_id)
+        out.push_str(",\"severity\":")
+        push_json_str(mut out, it.severity)
+        out.push_str("}}")
+    }
+    out.push_str("]}]}")
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+pub fn emit_yara_diff_junit(d: YaraDiffReport) -> str {
+    let total = d.items.len()
+    let tests = if total == 0u64 { 1u64 } else { total }
+    let out = std.bytes.Bytes.with_capacity(2048u64)
+    out.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
+    out.push_str("<testsuites name=\"blood-yara-diff\" tests=\"${tests}\" failures=\"${d.introduced_count}\" errors=\"0\" skipped=\"0\">\n")
+    out.push_str("  <testsuite name=\"blood-yara-diff-v${html_escape(VERSION)}\" tests=\"${tests}\" failures=\"${d.introduced_count}\" errors=\"0\" skipped=\"0\">\n")
+    out.push_str("    <properties>\n")
+    out.push_str("      <property name=\"schema\" value=\"blood-yara-diff/v1\"/>\n")
+    out.push_str("      <property name=\"base\" value=\"${html_escape(d.base_source)}\"/>\n")
+    out.push_str("      <property name=\"head\" value=\"${html_escape(d.head_source)}\"/>\n")
+    out.push_str("      <property name=\"verdict\" value=\"${html_escape(d.verdict)}\"/>\n")
+    out.push_str("      <property name=\"regression_score\" value=\"${d.regression_score}\"/>\n")
+    out.push_str("      <property name=\"introduced_count\" value=\"${d.introduced_count}\"/>\n")
+    out.push_str("      <property name=\"fixed_count\" value=\"${d.fixed_count}\"/>\n")
+    out.push_str("      <property name=\"persisted_count\" value=\"${d.persisted_count}\"/>\n")
+    out.push_str("      <property name=\"base_rwx\" value=\"${d.base_rwx}\"/>\n")
+    out.push_str("      <property name=\"head_rwx\" value=\"${d.head_rwx}\"/>\n")
+    out.push_str("      <property name=\"base_high_entropy\" value=\"${d.base_hi_ent}\"/>\n")
+    out.push_str("      <property name=\"head_high_entropy\" value=\"${d.head_hi_ent}\"/>\n")
+    out.push_str("    </properties>\n")
+    if total == 0u64 {
+        out.push_str("    <testcase classname=\"blood-yara.diff\" name=\"DIFF-CLEAN\"/>\n")
+    } else {
+        for it in d.items {
+            let cname = "blood-yara.diff.${html_escape(it.state)}.${html_escape(it.category)}"
+            let tname = "${html_escape(it.rule_id)} [${html_escape(it.severity)}]"
+            if it.state == "introduced" {
+                out.push_str("    <testcase classname=\"${cname}\" name=\"${tname}\"><failure type=\"introduced\" message=\"${html_escape(it.label)}\">${html_escape(it.key)}</failure></testcase>\n")
+            } else {
+                out.push_str("    <testcase classname=\"${cname}\" name=\"${tname}\"/>\n")
+            }
+        }
+    }
+    out.push_str("  </testsuite>\n</testsuites>\n")
+    std.text.from_utf8_lossy(out.view_of())
+}
+
 pub fn render_yara_diff(d: YaraDiffReport, fmt: str) -> Result<str, str> {
     match std.text.ascii_lower_str(fmt.trim().clone()) {
         "json" => .Ok(emit_yara_diff_json(d))
         "svg" => .Ok(emit_yara_diff_svg(d))
+        "sarif" => .Ok(emit_yara_diff_sarif(d))
+        "junit" => .Ok(emit_yara_diff_junit(d))
         "md" => .Ok(emit_yara_diff_md(d))
         "markdown" => .Ok(emit_yara_diff_md(d))
         "summary" => .Ok(emit_yara_diff_summary(d))
         "text" => .Ok(emit_yara_diff_summary(d))
-        _ => .Err("unsupported diff format '$fmt' (expected summary|json|md|svg)")
+        _ => .Err("unsupported diff format '$fmt' (expected summary|json|md|svg|sarif|junit)")
     }
 }
 
