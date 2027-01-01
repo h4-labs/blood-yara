@@ -22,6 +22,7 @@ fn usage() needs { std.sys.Stdio } {
     std.sys.Stdio.eprintln("Usage:")
     std.sys.Stdio.eprintln("  blood-yara scan <FILE> [--rules FILE.yar] [--tag TAG] [--min-severity LVL] [--fail-on LVL] [--format summary|json|sarif|csv|html|junit]")
     std.sys.Stdio.eprintln("  blood-yara scan-dir <DIR> [--rules FILE.yar] [--tag TAG] [--min-severity LVL] [--fail-on LVL] [--format summary|json]")
+    std.sys.Stdio.eprintln("  blood-yara diff <BASE.json> <HEAD.json> [--format summary|json|md|svg] [--fail-on-regression]")
     std.sys.Stdio.eprintln("  blood-yara rules [--format json]")
     std.sys.Stdio.eprintln("  blood-yara tags [--format json]")
     std.sys.Stdio.eprintln("  blood-yara explain <RULE_ID>")
@@ -172,6 +173,64 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
                 return 1u8
             }
         }
+    }
+    if cmd == "diff" {
+        let base_path = ""
+        let head_path = ""
+        let dfmt = "summary"
+        let fail_reg = false
+        let di: u64 = 1u64
+        loop {
+            if di >= args.len() { break }
+            let a = args[di].clone()
+            if (a == "--format" || a == "-f") && di + 1u64 < args.len() {
+                dfmt = args[di + 1u64].clone()
+                di += 2u64
+            } else if a == "--fail-on-regression" {
+                fail_reg = true
+                di += 1u64
+            } else if base_path.len() == 0u64 && !a.starts_with("-") {
+                base_path = a.clone()
+                di += 1u64
+            } else if head_path.len() == 0u64 && !a.starts_with("-") {
+                head_path = a.clone()
+                di += 1u64
+            } else {
+                std.sys.Stdio.eprintln("blood-yara: unexpected option '$a'")
+                return 2u8
+            }
+        }
+        if base_path.len() == 0u64 || head_path.len() == 0u64 {
+            std.sys.Stdio.eprintln("blood-yara: diff requires <BASE.json> <HEAD.json>")
+            return 2u8
+        }
+        let br = try { std.sys.Fs.read(base_path)? } catch { std.sys.IoError { .. } => {
+            std.sys.Stdio.eprintln("blood-yara: failed to read '$base_path'")
+            return 1u8
+        } }
+        let hr = try { std.sys.Fs.read(head_path)? } catch { std.sys.IoError { .. } => {
+            std.sys.Stdio.eprintln("blood-yara: failed to read '$head_path'")
+            return 1u8
+        } }
+        let rep = match diff_yara_report_obj(br.view_of(), hr.view_of()) {
+            .Ok(d) => d
+            .Err(e) => {
+                std.sys.Stdio.eprintln("blood-yara: $e")
+                return 2u8
+            }
+        }
+        let out_s = match render_yara_diff(rep, dfmt) {
+            .Ok(s) => s
+            .Err(e) => {
+                std.sys.Stdio.eprintln("blood-yara: $e")
+                return 2u8
+            }
+        }
+        let _ = try { write_stdout_str(out_s)? } catch { std.sys.IoError { .. } => return 1u8 }
+        if out_s.len() > 0u64 && !out_s.ends_with("\n") {
+            let _ = try { write_stdout_str("\n")? } catch { std.sys.IoError { .. } => return 1u8 }
+        }
+        return if fail_reg && rep.regression_score > 0u64 { 3u8 } else { 0u8 }
     }
     if cmd != "scan" && cmd != "scan-dir" {
         std.sys.Stdio.eprintln("blood-yara: unknown command '$cmd'")

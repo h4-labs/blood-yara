@@ -453,3 +453,17 @@ test "v0.11.0 entropy-svg renders sliding-window bars, RWX pill, and escapes XSS
     assert html.contains("aria-label=\"sliding-window entropy profile\"")
     assert !html.contains("<script")
 }
+
+test "v0.12.0 yara diff tracks matches, RWX & entropy deltas, XSS safety & bad JSON" {
+    let base_j = std.bytes.of_str("{\"schema\":\"blood-yara-report/v1\",\"source\":\"v1<1>.bin\",\"meta\":{\"rwx_sections\":1,\"high_entropy_sections\":0},\"matches\":[{\"rule_id\":\"BYARA-001\",\"rule_name\":\"OldHit\",\"severity\":\"high\"},{\"rule_id\":\"BYARA-010\",\"rule_name\":\"Keep\",\"severity\":\"medium\"}]}")
+    let head_j = std.bytes.of_str("{\"schema\":\"blood-yara-report/v1\",\"source\":\"v2<2>.bin\",\"meta\":{\"rwx_sections\":2,\"high_entropy_sections\":1},\"matches\":[{\"rule_id\":\"BYARA-010\",\"rule_name\":\"Keep\",\"severity\":\"medium\"},{\"rule_id\":\"BYARA-056\",\"rule_name\":\"Ldr<script>\",\"severity\":\"critical\"}]}")
+    let dj = match diff_yara_report_bytes(base_j.view_of(), head_j.view_of(), "json") { .Ok(s) => s, .Err(_) => { assert false; return } }
+    assert dj.contains("\"schema\":\"blood-yara-diff/v1\"")
+    assert dj.contains("\"verdict\":\"mixed\"")
+    assert dj.contains("\"introduced_count\":3") && dj.contains("\"fixed_count\":1") && dj.contains("\"persisted_count\":1")
+    assert dj.contains("\"rwx_delta\":[1,2]") && dj.contains("\"high_entropy_delta\":[0,1]")
+    let svg = match diff_yara_report_bytes(base_j.view_of(), head_j.view_of(), "svg") { .Ok(s) => s, .Err(_) => { assert false; return } }
+    assert svg.contains("data-verdict=\"mixed\"") && svg.contains("Ldr&lt;script&gt;") && svg.contains("v1&lt;1&gt;.bin") && !svg.contains("<script")
+    let bad = diff_yara_report_bytes(std.bytes.of_str("{bad").view_of(), head_j.view_of(), "json")
+    assert match bad { .Err(_) => true, .Ok(_) => false }
+}

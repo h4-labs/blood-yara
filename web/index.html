@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data:;">
-<title>blood-yara v0.11.0 — Offline Zero-Import YARA &amp; Entropy Workbench</title>
+<title>blood-yara v0.12.0 — Offline Zero-Import YARA &amp; Entropy Workbench</title>
 <style>
   :root { --bg:#0d1117; --panel:#161b22; --line:#30363d; --fg:#e6edf3; --dim:#8b949e; --ok:#3fb950; --warn:#d29922; --blue:#58a6ff; }
   * { box-sizing:border-box; }
@@ -44,7 +44,7 @@
 </head>
 <body>
 <header>
-  <div class="brand">blood-yara <span class="badge">v0.11.0</span> <span class="badge ok" id="wasmBadge">loading wasm...</span></div>
+  <div class="brand">blood-yara <span class="badge">v0.12.0</span> <span class="badge ok" id="wasmBadge">loading wasm...</span></div>
   <div><span class="badge">0 WASM imports</span> <span class="badge">caps: [] core</span> <span class="badge">100% offline</span></div>
 </header>
 <main>
@@ -58,11 +58,25 @@
     <button class="tab active" data-tab="matches">Matches</button>
     <button class="tab" data-tab="entropy">Entropy</button>
     <button class="tab" data-tab="rules">Rules</button>
+    <button class="tab" data-tab="diff">YARA Diff</button>
     <button class="tab" data-tab="export">Export</button>
   </div>
   <section id="panel-matches"></section>
   <section id="panel-entropy" class="hidden"></section>
   <section id="panel-rules" class="hidden"></section>
+  <section id="panel-diff" class="hidden">
+    <div class="toolbar">
+      <button class="btn" id="yaraDiffRun">Compare JSON Snapshots</button>
+      <button class="btn" id="yaraDiffDlSvg">Download Delta SVG</button>
+      <span class="status" id="yaraDiffStatus" style="margin:0">Paste two <code>blood-yara-report/v1</code> JSON snapshots. Runs <code>byara_diff</code> in 0-import WASM.</span>
+    </div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px">
+      <textarea id="yaraDiffBase" rows="7" placeholder='Baseline blood-yara-report/v1 JSON...' style="background:var(--panel);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:8px;font:12px ui-monospace,monospace"></textarea>
+      <textarea id="yaraDiffHead" rows="7" placeholder='Candidate blood-yara-report/v1 JSON...' style="background:var(--panel);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:8px;font:12px ui-monospace,monospace"></textarea>
+    </div>
+    <div id="yaraDiffSvgWrap" style="overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:10px;margin-bottom:10px"></div>
+    <pre class="out" id="yaraDiffOut" style="max-height:240px"></pre>
+  </section>
   <section id="panel-export" class="hidden"></section>
   <footer>blood-yara — Pure Blood <code>0.0.30</code> (<code>deps: []</code>, <code>caps: []</code> core; linear-time Thompson NFA, 0-import <code>wasm32</code>). Strict CSP, zero external requests.</footer>
 </main>
@@ -211,8 +225,62 @@
     if (!btn) return;
     const t = btn.dataset.tab;
     document.querySelectorAll("button.tab").forEach(b => b.classList.toggle("active", b === btn));
-    ["matches","entropy","rules","export"].forEach(k => $(`panel-${k}`).classList.toggle("hidden", k !== t));
+    ["matches","entropy","rules","diff","export"].forEach(k => $(`panel-${k}`).classList.toggle("hidden", k !== t));
   });
+  function callDiffWasm(baseStr, headStr, fmt) {
+    const inst = new WebAssembly.Instance(wasmModule, {});
+    const w = inst.exports;
+    if (typeof w.__wasm_call_ctors === "function") w.__wasm_call_ctors();
+    const enc = new TextEncoder(), dec = new TextDecoder();
+    const bb = enc.encode(baseStr), hb = enc.encode(headStr), fb = enc.encode(fmt);
+    const bl = Math.max(1, bb.length), hl = Math.max(1, hb.length), fl = Math.max(1, fb.length);
+    const bP = w.blood_alloc(bl, 16) >>> 0, hP = w.blood_alloc(hl, 16) >>> 0, fP = w.blood_alloc(fl, 16) >>> 0;
+    let outCap = Math.max(131072, (bb.length + hb.length) * 4), outP = w.blood_alloc(outCap, 16) >>> 0, trapped = false;
+    try {
+      new Uint8Array(w.memory.buffer, bP, bb.length).set(bb);
+      new Uint8Array(w.memory.buffer, hP, hb.length).set(hb);
+      new Uint8Array(w.memory.buffer, fP, fb.length).set(fb);
+      let n = w.byara_diff(bP, bb.length, hP, hb.length, fP, fb.length, outP, outCap);
+      if (n < 0) {
+        w.blood_free(outP, outCap);
+        outCap = (-n) + 64;
+        outP = w.blood_alloc(outCap, 16) >>> 0;
+        n = w.byara_diff(bP, bb.length, hP, hb.length, fP, fb.length, outP, outCap);
+      }
+      if (n < 0) throw new Error(`Buffer overflow rc=${n}`);
+      return dec.decode(new Uint8Array(w.memory.buffer, outP, n));
+    } catch (e) { trapped = true; throw e; }
+    finally {
+      if (!trapped) { w.blood_free(bP, bl); w.blood_free(hP, hl); w.blood_free(fP, fl); w.blood_free(outP, outCap); }
+    }
+  }
+  let lastDiffSvg = "";
+  $("yaraDiffRun").onclick = () => {
+    if (!wasmModule) return;
+    try {
+      const svg = callDiffWasm($("yaraDiffBase").value, $("yaraDiffHead").value, "svg");
+      const j = callDiffWasm($("yaraDiffBase").value, $("yaraDiffHead").value, "json");
+      lastDiffSvg = svg;
+      const wrap = $("yaraDiffSvgWrap");
+      wrap.replaceChildren();
+      const doc = new DOMParser().parseFromString(svg, "image/svg+xml");
+      const root = doc.documentElement;
+      if (!doc.querySelector("parsererror") && root && root.tagName.toLowerCase() === "svg") {
+        wrap.appendChild(document.importNode(root, true));
+      } else {
+        wrap.textContent = "Diff SVG unavailable.";
+      }
+      $("yaraDiffOut").textContent = j;
+      $("yaraDiffStatus").textContent = "Diff complete (0 network bytes, 0 WASM imports).";
+    } catch (e) { $("yaraDiffStatus").textContent = `Error: ${e.message}`; }
+  };
+  $("yaraDiffDlSvg").onclick = () => {
+    if (!lastDiffSvg) return;
+    const a = document.createElement("a");
+    const u = URL.createObjectURL(new Blob([lastDiffSvg], { type: "image/svg+xml;charset=utf-8" }));
+    a.href = u; a.download = "blood-yara-diff.svg"; a.click();
+    setTimeout(() => URL.revokeObjectURL(u), 1000);
+  };
   const dz = $("dropZone");
   dz.addEventListener("dragover", e => { e.preventDefault(); dz.classList.add("over"); });
   dz.addEventListener("dragleave", () => dz.classList.remove("over"));

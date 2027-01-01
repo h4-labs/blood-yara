@@ -1,11 +1,11 @@
 Package {
     name: "blood_yara_wasm"
-    version: "0.11.0"
+    version: "0.12.0"
     deps: [
         Dep { name: "blood_yara_core", source: .Path { path: "../core" }, caps: [] }
     ]
     caps: []
     ffi: Ffi {
-        symbols: ["byara_scan"]
+        symbols: ["byara_scan", "byara_diff"]
     }
 }
