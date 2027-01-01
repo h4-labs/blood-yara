@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data:;">
-<title>blood-yara v0.12.0 — Offline Zero-Import YARA &amp; Entropy Workbench</title>
+<title>blood-yara v0.13.0 — Offline Zero-Import YARA &amp; Entropy Workbench</title>
 <style>
   :root { --bg:#0d1117; --panel:#161b22; --line:#30363d; --fg:#e6edf3; --dim:#8b949e; --ok:#3fb950; --warn:#d29922; --blue:#58a6ff; }
   * { box-sizing:border-box; }
@@ -44,7 +44,7 @@
 </head>
 <body>
 <header>
-  <div class="brand">blood-yara <span class="badge">v0.12.0</span> <span class="badge ok" id="wasmBadge">loading wasm...</span></div>
+  <div class="brand">blood-yara <span class="badge">v0.13.0</span> <span class="badge ok" id="wasmBadge">loading wasm...</span></div>
   <div><span class="badge">0 WASM imports</span> <span class="badge">caps: [] core</span> <span class="badge">100% offline</span></div>
 </header>
 <main>
@@ -67,7 +67,11 @@
   <section id="panel-diff" class="hidden">
     <div class="toolbar">
       <button class="btn" id="yaraDiffRun">Compare JSON Snapshots</button>
-      <button class="btn" id="yaraDiffDlSvg">Download Delta SVG</button>
+      <button class="btn hidden" id="yaraDiffDlSvg">Download Delta SVG</button>
+      <button class="btn hidden" id="yaraDiffDlJson">Download Diff JSON</button>
+      <button class="btn hidden" id="yaraDiffDlMd">Download Diff MD</button>
+      <button class="btn hidden" id="yaraDiffDlSarif">Download Diff SARIF</button>
+      <button class="btn hidden" id="yaraDiffDlJunit">Download Diff JUnit</button>
       <span class="status" id="yaraDiffStatus" style="margin:0">Paste two <code>blood-yara-report/v1</code> JSON snapshots. Runs <code>byara_diff</code> in 0-import WASM.</span>
     </div>
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px">
@@ -254,33 +258,50 @@
       if (!trapped) { w.blood_free(bP, bl); w.blood_free(hP, hl); w.blood_free(fP, fl); w.blood_free(outP, outCap); }
     }
   }
-  let lastDiffSvg = "";
+  let lastDiffSvg = "", lastDiffJson = "", lastDiffMd = "", lastDiffSarif = "", lastDiffJunit = "";
+  const dlYaraDiff = (txt, mime, name) => {
+    if (!txt) return;
+    const a = document.createElement("a");
+    const u = URL.createObjectURL(new Blob([txt], { type: mime }));
+    a.href = u; a.download = name; a.click();
+    setTimeout(() => URL.revokeObjectURL(u), 1000);
+  };
   $("yaraDiffRun").onclick = () => {
     if (!wasmModule) return;
     try {
-      const svg = callDiffWasm($("yaraDiffBase").value, $("yaraDiffHead").value, "svg");
-      const j = callDiffWasm($("yaraDiffBase").value, $("yaraDiffHead").value, "json");
-      lastDiffSvg = svg;
+      const bTxt = $("yaraDiffBase").value, hTxt = $("yaraDiffHead").value;
+      const j = callDiffWasm(bTxt, hTxt, "json");
+      const dj = JSON.parse(j);
       const wrap = $("yaraDiffSvgWrap");
       wrap.replaceChildren();
-      const doc = new DOMParser().parseFromString(svg, "image/svg+xml");
+      if (dj.error) {
+        $("yaraDiffOut").textContent = j;
+        $("yaraDiffStatus").textContent = `Error: ${dj.error}`;
+        ["yaraDiffDlSvg","yaraDiffDlJson","yaraDiffDlMd","yaraDiffDlSarif","yaraDiffDlJunit"].forEach(id => $(id).classList.add("hidden"));
+        return;
+      }
+      lastDiffJson = j;
+      lastDiffSvg = callDiffWasm(bTxt, hTxt, "svg");
+      lastDiffMd = callDiffWasm(bTxt, hTxt, "md");
+      lastDiffSarif = callDiffWasm(bTxt, hTxt, "sarif");
+      lastDiffJunit = callDiffWasm(bTxt, hTxt, "junit");
+      const doc = new DOMParser().parseFromString(lastDiffSvg, "image/svg+xml");
       const root = doc.documentElement;
-      if (!doc.querySelector("parsererror") && root && root.tagName.toLowerCase() === "svg") {
+      if (!doc.querySelector("parsererror, script") && root && root.tagName.toLowerCase() === "svg") {
         wrap.appendChild(document.importNode(root, true));
       } else {
         wrap.textContent = "Diff SVG unavailable.";
       }
       $("yaraDiffOut").textContent = j;
-      $("yaraDiffStatus").textContent = "Diff complete (0 network bytes, 0 WASM imports).";
+      ["yaraDiffDlSvg","yaraDiffDlJson","yaraDiffDlMd","yaraDiffDlSarif","yaraDiffDlJunit"].forEach(id => $(id).classList.remove("hidden"));
+      $("yaraDiffStatus").textContent = `verdict=${dj.verdict} | regression_score=${dj.regression_score}/1000 (0 network bytes, 0 WASM imports).`;
     } catch (e) { $("yaraDiffStatus").textContent = `Error: ${e.message}`; }
   };
-  $("yaraDiffDlSvg").onclick = () => {
-    if (!lastDiffSvg) return;
-    const a = document.createElement("a");
-    const u = URL.createObjectURL(new Blob([lastDiffSvg], { type: "image/svg+xml;charset=utf-8" }));
-    a.href = u; a.download = "blood-yara-diff.svg"; a.click();
-    setTimeout(() => URL.revokeObjectURL(u), 1000);
-  };
+  $("yaraDiffDlSvg").onclick = () => dlYaraDiff(lastDiffSvg, "image/svg+xml;charset=utf-8", "blood-yara-diff.svg");
+  $("yaraDiffDlJson").onclick = () => dlYaraDiff(lastDiffJson, "application/json;charset=utf-8", "blood-yara-diff.json");
+  $("yaraDiffDlMd").onclick = () => dlYaraDiff(lastDiffMd, "text/markdown;charset=utf-8", "blood-yara-diff.md");
+  $("yaraDiffDlSarif").onclick = () => dlYaraDiff(lastDiffSarif, "application/sarif+json;charset=utf-8", "blood-yara-diff.sarif");
+  $("yaraDiffDlJunit").onclick = () => dlYaraDiff(lastDiffJunit, "application/xml;charset=utf-8", "blood-yara-diff.junit.xml");
   const dz = $("dropZone");
   dz.addEventListener("dragover", e => { e.preventDefault(); dz.classList.add("over"); });
   dz.addEventListener("dragleave", () => dz.classList.remove("over"));
