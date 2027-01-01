@@ -117,10 +117,6 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
                 std.sys.Stdio.eprintln("blood-yara: I/O error in MCP server")
                 1u8
             }
-            std.Malformed { .. } => {
-                std.sys.Stdio.eprintln("blood-yara: invalid UTF-8 in MCP input")
-                1u8
-            }
         }
     }
     if cmd == "verify-models" {

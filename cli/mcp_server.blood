@@ -154,76 +154,95 @@ fn handle_mcp_tool(tool: str, args_cur: std.json.Cursor) -> Result<str, str> nee
     render_report(report, fmt)
 }
 
-fn read_stdin_lines() -> Vec<str> needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
-    let all = std.bytes.Bytes.with_capacity(4096u64)
-    let buf = std.bytes.Bytes.with_capacity(4096u64)
-    loop {
-        buf.clear()
-        let n = std.sys.Stdio.read_in(mut buf)?
-        if n == 0u64 { break }
-        all.push_bytes(buf.view_of())
+pub const MAX_MCP_LINE_BYTES: u64 = 16777216u64 // 16 MiB
+
+fn handle_mcp_line(raw_line: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let line = raw_line.trim()
+    if line.len() == 0u64 { return }
+    let bs = std.bytes.of_str(line)
+    let root = std.json.Cursor.new(bs.view_of())
+    let method_res = try { root.opt_field("method")? }
+    let method_opt = match method_res {
+        .Ok(m) => m
+        .Err(_) => {
+            mcp_write_line(mcp_err("null", -32700i64, "Parse error"))?
+            return
+        }
     }
-    let txt = all.to_str()?
-    txt.lines()
+    let id_raw = mcp_extract_id_raw(root)
+    let method = match method_opt {
+        .Some(mc) => try { mc.as_str()? } catch { std.json.Bad { .. } => {
+            mcp_write_line(mcp_err(id_raw, -32600i64, "Invalid Request"))?
+            return
+        } }
+        .None => {
+            mcp_write_line(mcp_err(id_raw, -32600i64, "Invalid Request"))?
+            return
+        }
+    }
+    if method == "notifications/initialized" { return }
+    if method == "initialize" {
+        mcp_write_line("{\"jsonrpc\":\"2.0\",\"id\":${id_raw},\"result\":{\"protocolVersion\":\"2026-07-28\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"blood-yara\",\"version\":\"${VERSION}\"}}}")?
+        return
+    }
+    if method == "tools/list" {
+        mcp_write_line("{\"jsonrpc\":\"2.0\",\"id\":${id_raw},\"result\":${mcp_tool_list_json()}}")?
+        return
+    }
+    if method == "tools/call" {
+        let p_opt: Option<std.json.Cursor> = try { root.opt_field("params")? } catch { std.json.Bad { .. } => .None }
+        let params = match p_opt {
+            .Some(p) => p
+            .None => { mcp_write_line(mcp_err(id_raw, -32602i64, "missing params"))?; return }
+        }
+        let tname = match mcp_json_str_field(params, "name") {
+            .Some(s) => s
+            .None => { mcp_write_line(mcp_err(id_raw, -32602i64, "missing tool name"))?; return }
+        }
+        let a_opt: Option<std.json.Cursor> = try { params.opt_field("arguments")? } catch { std.json.Bad { .. } => .None }
+        let targs = match a_opt {
+            .Some(ac) => ac
+            .None => std.json.Cursor.new(std.bytes.of_str("{}").view_of())
+        }
+        match handle_mcp_tool(tname, targs)? {
+            .Ok(txt) => mcp_write_line(mcp_ok_text(id_raw, txt))?
+            .Err(msg) => mcp_write_line(mcp_err(id_raw, -32602i64, msg))?
+        }
+        return
+    }
+    mcp_write_line(mcp_err(id_raw, -32601i64, "Method not found: $method"))?
 }
 
-pub fn run_mcp_server() -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
-    let lines = read_stdin_lines()?
-    for raw_line in lines {
-        let line = raw_line.trim()
-        if line.len() == 0u64 { continue }
-        let bs = std.bytes.of_str(line)
-        let root = std.json.Cursor.new(bs.view_of())
-        let method_res = try { root.opt_field("method")? }
-        let method_opt = match method_res {
-            .Ok(m) => m
-            .Err(_) => {
-                mcp_write_line(mcp_err("null", -32700i64, "Parse error"))?
-                continue
+pub fn run_mcp_server() -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let pending = std.bytes.Bytes.new()
+    let chunk = std.bytes.Bytes.with_capacity(4096u64)
+    loop {
+        chunk.clear()
+        let n = std.sys.Stdio.read_in(mut chunk)?
+        if n == 0u64 {
+            if pending.len() > 0u64 {
+                handle_mcp_line(std.text.from_utf8_lossy(pending.view_of()))?
             }
+            break
         }
-        let id_raw = mcp_extract_id_raw(root)
-        let method = match method_opt {
-            .Some(mc) => try { mc.as_str()? } catch { std.json.Bad { .. } => {
-                mcp_write_line(mcp_err(id_raw, -32600i64, "Invalid Request"))?
-                continue
-            } }
-            .None => {
-                mcp_write_line(mcp_err(id_raw, -32600i64, "Invalid Request"))?
-                continue
+        let view = chunk.view_of()
+        let i: u64 = 0u64
+        while (i < view.len()) {
+            let b = view[i]
+            if b == 10u8 {
+                let line = std.text.from_utf8_lossy(pending.view_of())
+                pending.clear()
+                handle_mcp_line(line)?
+            } else if b != 13u8 {
+                if pending.len() < MAX_MCP_LINE_BYTES {
+                    pending.push_byte(b)
+                } else {
+                    pending.clear()
+                    mcp_write_line(mcp_err("null", -32700i64, "request line exceeded MAX_MCP_LINE_BYTES"))?
+                }
             }
+            i += 1u64
         }
-        if method == "notifications/initialized" { continue }
-        if method == "initialize" {
-            mcp_write_line("{\"jsonrpc\":\"2.0\",\"id\":${id_raw},\"result\":{\"protocolVersion\":\"2026-07-28\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"blood-yara\",\"version\":\"${VERSION}\"}}}")?
-            continue
-        }
-        if method == "tools/list" {
-            mcp_write_line("{\"jsonrpc\":\"2.0\",\"id\":${id_raw},\"result\":${mcp_tool_list_json()}}")?
-            continue
-        }
-        if method == "tools/call" {
-            let p_opt: Option<std.json.Cursor> = try { root.opt_field("params")? } catch { std.json.Bad { .. } => .None }
-            let params = match p_opt {
-                .Some(p) => p
-                .None => { mcp_write_line(mcp_err(id_raw, -32602i64, "missing params"))?; continue }
-            }
-            let tname = match mcp_json_str_field(params, "name") {
-                .Some(s) => s
-                .None => { mcp_write_line(mcp_err(id_raw, -32602i64, "missing tool name"))?; continue }
-            }
-            let a_opt: Option<std.json.Cursor> = try { params.opt_field("arguments")? } catch { std.json.Bad { .. } => .None }
-            let targs = match a_opt {
-                .Some(ac) => ac
-                .None => std.json.Cursor.new(std.bytes.of_str("{}").view_of())
-            }
-            match handle_mcp_tool(tname, targs)? {
-                .Ok(txt) => mcp_write_line(mcp_ok_text(id_raw, txt))?
-                .Err(msg) => mcp_write_line(mcp_err(id_raw, -32602i64, msg))?
-            }
-            continue
-        }
-        mcp_write_line(mcp_err(id_raw, -32601i64, "Method not found: $method"))?
     }
     0u8
 }
