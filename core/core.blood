@@ -7,7 +7,8 @@ pub fn render_report(r: ScanReport, fmt: str) -> Result<str, str> {
         "json" => .Ok(emit_json(r))
         "sarif" => .Ok(emit_sarif(r))
         "csv" => .Ok(emit_csv(r))
-        _ => .Err("unsupported format '$fmt' (expected summary|json|sarif|csv)")
+        "html" => .Ok(emit_html(r))
+        _ => .Err("unsupported format '$fmt' (expected summary|json|sarif|csv|html)")
     }
 }
 

@@ -355,3 +355,20 @@ DT_RPATH only
     } else { false }
     assert !any_new
 }
+
+test "v0.9.0 zero-script svg html dossier escapes xss and renders entropy gauge" {
+    let sample = std.bytes.of_str("Invoke-Command -ComputerName srv01 MMC20.Application\n<img src=x onerror=alert(1)>\n")
+    let rep = scan_bytes_with_rules(sample.view_of(), "<script>evil</script>.ps1", [])
+    let html = match render_report(rep, "html") {
+        .Ok(s) => s
+        .Err(_) => ""
+    }
+    assert html.len() > 0u64
+    assert html.contains("default-src 'none'; style-src 'unsafe-inline';")
+    assert html.contains("<svg")
+    assert html.contains("entropy/8.0")
+    assert !html.contains("<script")
+    assert !html.contains("<img")
+    assert html.contains("&lt;script&gt;")
+    assert html.contains("BYARA-049")
+}

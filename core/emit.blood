@@ -1,4 +1,4 @@
-// Emitters for blood-yara: summary, json, sarif 2.1.0 (with properties.tags), csv (CWE-1236 safe), tags.
+// Emitters for blood-yara: summary, json, sarif 2.1.0 (with properties.tags), csv (CWE-1236 safe), tags, html.
 
 fn hex_nib_u(v: u8) -> u8 {
     let n = v & 0x0Fu8
@@ -238,5 +238,136 @@ pub fn emit_tags_summary(as_json: bool) -> str {
             out.push_str("${k}: ${c} rule(s)\n")
         }
     }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+pub fn html_escape(s: str) -> str {
+    let b = std.bytes.of_str(s)
+    let out = std.bytes.Bytes.with_capacity(b.len() + 16u64)
+    for i in 0u64..b.len() {
+        let ch = b[i]
+        match ch {
+            38u8 => out.push_str("&amp;")
+            60u8 => out.push_str("&lt;")
+            62u8 => out.push_str("&gt;")
+            34u8 => out.push_str("&quot;")
+            39u8 => out.push_str("&#39;")
+            9u8 => out.push_byte(ch)
+            10u8 => out.push_byte(ch)
+            13u8 => out.push_byte(ch)
+            _ => {
+                if ch < 32u8 {
+                    out.push_byte(32u8)
+                } else {
+                    out.push_byte(ch)
+                }
+            }
+        }
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+fn push_yara_svg_bar(mut out: std.bytes.Bytes, label: str, count: u64, max_c: u64, y: u64, color: str) {
+    let bar_w: u64 = if max_c > 0u64 && count > 0u64 {
+        let scaled = (count * 360u64) / max_c
+        if scaled < 4u64 { 4u64 } else { scaled }
+    } else {
+        0u64
+    }
+    out.push_str("<text x=\"0\" y=\"${y + 13u64}\" fill=\"#c9d1d9\" font-size=\"12\" font-family=\"ui-monospace,monospace\">${html_escape(label)}</text>")
+    out.push_str("<rect x=\"120\" y=\"${y}\" width=\"360\" height=\"16\" rx=\"3\" fill=\"#21262d\"/>")
+    if bar_w > 0u64 {
+        out.push_str("<rect x=\"120\" y=\"${y}\" width=\"${bar_w}\" height=\"16\" rx=\"3\" fill=\"${color}\"/>")
+    }
+    out.push_str("<text x=\"492\" y=\"${y + 13u64}\" fill=\"#8b949e\" font-size=\"12\" font-family=\"ui-monospace,monospace\">${count}</text>")
+}
+
+pub fn emit_html(r: ScanReport) -> str {
+    let cap_rows: u64 = 64u64
+    let c_crit: u64 = 0u64
+    let c_high: u64 = 0u64
+    let c_med: u64 = 0u64
+    let c_low: u64 = 0u64
+    let c_info: u64 = 0u64
+    for m in r.matches {
+        match m.severity {
+            .Critical => c_crit += 1u64
+            .High => c_high += 1u64
+            .Medium => c_med += 1u64
+            .Low => c_low += 1u64
+            .Informational => c_info += 1u64
+        }
+    }
+    let max_c = c_crit
+    if c_high > max_c { max_c = c_high }
+    if c_med > max_c { max_c = c_med }
+    if c_low > max_c { max_c = c_low }
+    if c_info > max_c { max_c = c_info }
+
+    // Clamp entropy bar to [0, 8.0] bits/byte
+    let ent_clamped = if r.meta.entropy < 0.0 { 0.0 } else if r.meta.entropy > 8.0 { 8.0 } else { r.meta.entropy }
+    let ent_w = ((ent_clamped / 8.0) * 360.0).to_u64()
+    let ent_color = if ent_clamped >= 7.2 { "#ff7b72" } else if ent_clamped >= 6.0 { "#d29922" } else { "#3fb950" }
+
+    let out = std.bytes.Bytes.with_capacity(6144u64)
+    out.push_str("<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\">")
+    out.push_str("<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">")
+    out.push_str("<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline';\">")
+    out.push_str("<title>blood-yara ${html_escape(VERSION)} - ${html_escape(r.source_name)}</title>")
+    out.push_str("<style>body{margin:0;padding:24px;background:#0d1117;color:#e6edf3;font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}h1,h2{margin:0 0 12px;font-weight:700}h1{font-size:18px}h2{font-size:14px;margin-top:22px;color:#58a6ff}.meta{color:#8b949e;margin-bottom:16px}.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin:14px 0 20px}.kpi{background:#161b22;border:1px solid #30363d;border-radius:8px;padding:10px 12px}.lbl{font-size:11px;color:#8b949e}.val{font-size:18px;font-weight:700;word-break:break-all}.panel{background:#161b22;border:1px solid #30363d;border-radius:8px;padding:14px;margin-bottom:16px}table{width:100%;border-collapse:collapse;font-size:12px;background:#161b22;border:1px solid #30363d}th,td{padding:6px 8px;border-bottom:1px solid #30363d;text-align:left;vertical-align:top;word-break:break-word}th{color:#8b949e;background:#1c2128}.sev{padding:1px 6px;border-radius:4px;font-size:11px;font-weight:700;text-transform:uppercase}.critical{background:#490202;color:#ff7b72}.high{background:#4a2600;color:#f0883e}.medium{background:#3b2f00;color:#d29922}.low,.informational{background:#1f2937;color:#58a6ff}.tag{display:inline-block;padding:1px 6px;margin:1px 2px;border-radius:999px;border:1px solid #30363d;color:#8b949e;font-size:11px}.note{color:#8b949e;font-size:11px;margin-top:6px}footer{margin-top:24px;color:#8b949e;font-size:11px;border-top:1px solid #30363d;padding-top:10px}</style></head><body>")
+    out.push_str("<h1>blood-yara ${html_escape(VERSION)} Signature &amp; Entropy Dossier</h1>")
+    out.push_str("<div class=\"meta\">Source: ${html_escape(r.source_name)} | Format: ${html_escape(file_format_str(r.meta.format))} | Arch: ${html_escape(r.meta.machine)} | Size: ${r.meta.size} B | SHA256-16: ${html_escape(r.meta.sha256_prefix)} | Rules Loaded: ${r.rules_loaded}</div>")
+    out.push_str("<div class=\"kpis\">")
+    out.push_str("<div class=\"kpi\"><div class=\"lbl\">Format</div><div class=\"val\">${html_escape(file_format_str(r.meta.format))}</div></div>")
+    out.push_str("<div class=\"kpi\"><div class=\"lbl\">Arch</div><div class=\"val\">${html_escape(r.meta.machine)}</div></div>")
+    out.push_str("<div class=\"kpi\"><div class=\"lbl\">Entropy</div><div class=\"val\">${r.meta.entropy}</div></div>")
+    out.push_str("<div class=\"kpi\"><div class=\"lbl\">Sections</div><div class=\"val\">${r.meta.section_count} (${r.meta.high_entropy_sections} hi)</div></div>")
+    out.push_str("<div class=\"kpi\"><div class=\"lbl\">Rules</div><div class=\"val\">${r.rules_loaded}</div></div>")
+    out.push_str("<div class=\"kpi\"><div class=\"lbl\">Matches</div><div class=\"val\">${r.matches.len()}</div></div>")
+    out.push_str("</div>")
+
+    out.push_str("<div class=\"panel\"><h2>Match Severity &amp; Shannon Entropy</h2>")
+    out.push_str("<svg viewBox=\"0 0 560 164\" width=\"100%\" height=\"164\" role=\"img\" aria-label=\"Severity counts and entropy gauge\">")
+    push_yara_svg_bar(mut out, "critical", c_crit, max_c, 6u64, "#ff7b72")
+    push_yara_svg_bar(mut out, "high", c_high, max_c, 30u64, "#f0883e")
+    push_yara_svg_bar(mut out, "medium", c_med, max_c, 54u64, "#d29922")
+    push_yara_svg_bar(mut out, "low", c_low, max_c, 78u64, "#58a6ff")
+    push_yara_svg_bar(mut out, "info", c_info, max_c, 102u64, "#8b949e")
+    out.push_str("<text x=\"0\" y=\"147\" fill=\"#c9d1d9\" font-size=\"12\" font-family=\"ui-monospace,monospace\">entropy/8.0</text>")
+    out.push_str("<rect x=\"120\" y=\"134\" width=\"360\" height=\"16\" rx=\"3\" fill=\"#21262d\"/>")
+    if ent_w > 0u64 {
+        out.push_str("<rect x=\"120\" y=\"134\" width=\"${ent_w}\" height=\"16\" rx=\"3\" fill=\"${ent_color}\"/>")
+    }
+    out.push_str("<text x=\"492\" y=\"147\" fill=\"#8b949e\" font-size=\"12\" font-family=\"ui-monospace,monospace\">${r.meta.entropy}</text>")
+    out.push_str("</svg></div>")
+
+    out.push_str("<h2>Rule Matches (${r.matches.len()})</h2>")
+    if r.matches.len() == 0u64 {
+        out.push_str("<div class=\"note\">No signatures matched (${r.rules_loaded} rules evaluated).</div>")
+    } else {
+        out.push_str("<table><thead><tr><th>Sev</th><th>Rule</th><th>Name</th><th>Tags</th><th>Hits (secrets redacted)</th></tr></thead><tbody>")
+        let n = if r.matches.len() > cap_rows { cap_rows } else { r.matches.len() }
+        for i in 0u64..n {
+            let m = r.matches[i]
+            let sev = severity_str(m.severity)
+            out.push_str("<tr><td><span class=\"sev ${html_escape(sev)}\">${html_escape(sev)}</span></td><td>${html_escape(m.rule_id)}</td><td>${html_escape(m.rule_name)}</td><td>")
+            for tg in m.tags {
+                out.push_str("<span class=\"tag\">${html_escape(tg)}</span>")
+            }
+            out.push_str("</td><td>")
+            let h_cap = if m.hits.len() > 16u64 { 16u64 } else { m.hits.len() }
+            for hi in 0u64..h_cap {
+                let h = m.hits[hi]
+                out.push_str("<div><code>${html_escape(h.pattern_id)}</code> @${h.offset} (${html_escape(h.modifier)}): ${html_escape(h.preview)}</div>")
+            }
+            out.push_str("</td></tr>")
+        }
+        out.push_str("</tbody></table>")
+        if r.matches.len() > cap_rows {
+            out.push_str("<div class=\"note\">Showing first ${cap_rows} of ${r.matches.len()} matches.</div>")
+        }
+    }
+
+    out.push_str("<footer>Generated offline by blood-yara ${html_escape(VERSION)} (caps: [] core, linear-time Thompson NFA, zero scripts, strict CSP).</footer></body></html>")
     std.text.from_utf8_lossy(out.view_of())
 }
