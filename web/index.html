@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data:;">
-<title>blood-yara v0.10.0 — Offline Zero-Import YARA &amp; Entropy Workbench</title>
+<title>blood-yara v0.11.0 — Offline Zero-Import YARA &amp; Entropy Workbench</title>
 <style>
   :root { --bg:#0d1117; --panel:#161b22; --line:#30363d; --fg:#e6edf3; --dim:#8b949e; --ok:#3fb950; --warn:#d29922; --blue:#58a6ff; }
   * { box-sizing:border-box; }
@@ -44,7 +44,7 @@
 </head>
 <body>
 <header>
-  <div class="brand">blood-yara <span class="badge">v0.10.0</span> <span class="badge ok" id="wasmBadge">loading wasm...</span></div>
+  <div class="brand">blood-yara <span class="badge">v0.11.0</span> <span class="badge ok" id="wasmBadge">loading wasm...</span></div>
   <div><span class="badge">0 WASM imports</span> <span class="badge">caps: [] core</span> <span class="badge">100% offline</span></div>
 </header>
 <main>
@@ -56,13 +56,15 @@
   <div class="kpis hidden" id="kpis"></div>
   <div class="tabs hidden" id="tabs">
     <button class="tab active" data-tab="matches">Matches</button>
+    <button class="tab" data-tab="entropy">Entropy</button>
     <button class="tab" data-tab="rules">Rules</button>
     <button class="tab" data-tab="export">Export</button>
   </div>
   <section id="panel-matches"></section>
+  <section id="panel-entropy" class="hidden"></section>
   <section id="panel-rules" class="hidden"></section>
   <section id="panel-export" class="hidden"></section>
-  <footer>blood-yara — Pure Blood <code>0.0.29</code> (<code>deps: []</code>, <code>caps: []</code> core; linear-time Thompson NFA, 0-import <code>wasm32</code>). Strict CSP, zero external requests.</footer>
+  <footer>blood-yara — Pure Blood <code>0.0.30</code> (<code>deps: []</code>, <code>caps: []</code> core; linear-time Thompson NFA, 0-import <code>wasm32</code>). Strict CSP, zero external requests.</footer>
 </main>
 <script>
 (() => {
@@ -144,7 +146,36 @@
       drawMatches(0);
     }
 
-    $("panel-export").innerHTML = `<div class="toolbar"><button class="btn" data-fmt="json">JSON</button><button class="btn" data-fmt="sarif">SARIF 2.1.0</button><button class="btn" data-fmt="csv">CSV (CWE-1236 Safe)</button><button class="btn" data-fmt="html">HTML Dossier</button><button class="btn" data-fmt="junit">JUnit XML</button><button class="btn" data-fmt="summary">Summary</button><button class="btn" id="dlBtn">Download</button></div><pre class="out" id="exportOut">Select an export format above.</pre>`;
+    const mountSafeSvg = (target, svgText, fallbackText) => {
+      target.replaceChildren();
+      try {
+        const doc = new DOMParser().parseFromString(svgText, "image/svg+xml");
+        const root = doc.documentElement;
+        if (doc.querySelector("parsererror") || !root || root.tagName.toLowerCase() !== "svg") {
+          target.textContent = fallbackText || "SVG render unavailable.";
+          return;
+        }
+        target.appendChild(document.importNode(root, true));
+      } catch (e) {
+        target.textContent = `SVG parse error: ${e.message}`;
+      }
+    };
+    $("panel-entropy").innerHTML = `<div class="toolbar"><button class="btn" id="entDlSvg">Download Entropy SVG</button></div><div id="entSvgWrap" style="overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:12px"></div>`;
+    let entSvgCache = "";
+    try {
+      entSvgCache = callWasm(lastBytes, lastName, "entropy-svg");
+      mountSafeSvg($("entSvgWrap"), entSvgCache, "No entropy heatmap emitted.");
+    } catch (e) {
+      $("entSvgWrap").textContent = `Entropy SVG error: ${e.message}`;
+    }
+    $("entDlSvg").onclick = () => {
+      const a = document.createElement("a");
+      const url = URL.createObjectURL(new Blob([entSvgCache || callWasm(lastBytes, lastName, "entropy-svg")], { type: "image/svg+xml;charset=utf-8" }));
+      a.href = url; a.download = `${lastName}.entropy.svg`; a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    };
+
+    $("panel-export").innerHTML = `<div class="toolbar"><button class="btn" data-fmt="json">JSON</button><button class="btn" data-fmt="entropy-svg">Entropy SVG</button><button class="btn" data-fmt="sarif">SARIF 2.1.0</button><button class="btn" data-fmt="csv">CSV (CWE-1236 Safe)</button><button class="btn" data-fmt="html">HTML Dossier</button><button class="btn" data-fmt="junit">JUnit XML</button><button class="btn" data-fmt="summary">Summary</button><button class="btn" id="dlBtn">Download</button></div><pre class="out" id="exportOut">Select an export format above.</pre>`;
     let cur = { fmt: "json", text: "" };
     $("panel-export").querySelectorAll("button[data-fmt]").forEach(btn => {
       btn.onclick = () => {
@@ -154,10 +185,11 @@
     });
     $("dlBtn").onclick = () => {
       if (!cur.text) cur.text = callWasm(lastBytes, lastName, cur.fmt);
-      const mime = cur.fmt === "html" ? "text/html;charset=utf-8" : "text/plain;charset=utf-8";
+      const ext = cur.fmt === "summary" ? "txt" : (cur.fmt === "junit" ? "xml" : (cur.fmt.endsWith("-svg") ? "svg" : cur.fmt));
+      const mime = cur.fmt === "html" ? "text/html;charset=utf-8" : (cur.fmt.endsWith("-svg") ? "image/svg+xml;charset=utf-8" : "text/plain;charset=utf-8");
       const a = document.createElement("a");
       a.href = URL.createObjectURL(new Blob([cur.text], { type: mime }));
-      a.download = `${lastName}.${cur.fmt === "summary" ? "txt" : cur.fmt}`;
+      a.download = `${lastName}.${ext}`;
       a.click();
     };
   }
@@ -179,7 +211,7 @@
     if (!btn) return;
     const t = btn.dataset.tab;
     document.querySelectorAll("button.tab").forEach(b => b.classList.toggle("active", b === btn));
-    ["matches","rules","export"].forEach(k => $(`panel-${k}`).classList.toggle("hidden", k !== t));
+    ["matches","entropy","rules","export"].forEach(k => $(`panel-${k}`).classList.toggle("hidden", k !== t));
   });
   const dz = $("dropZone");
   dz.addEventListener("dragover", e => { e.preventDefault(); dz.classList.add("over"); });
