@@ -20,7 +20,7 @@ fn usage() needs { std.sys.Stdio } {
     std.sys.Stdio.eprintln("blood-yara ${VERSION} - Zero-authority YARA-subset scanner, hex/NFA matcher & entropy analyzer")
     std.sys.Stdio.eprintln("")
     std.sys.Stdio.eprintln("Usage:")
-    std.sys.Stdio.eprintln("  blood-yara scan <FILE> [--rules FILE.yar] [--tag TAG] [--min-severity LVL] [--fail-on LVL] [--format summary|json|sarif|csv]")
+    std.sys.Stdio.eprintln("  blood-yara scan <FILE> [--rules FILE.yar] [--tag TAG] [--min-severity LVL] [--fail-on LVL] [--format summary|json|sarif|csv|html]")
     std.sys.Stdio.eprintln("  blood-yara scan-dir <DIR> [--rules FILE.yar] [--tag TAG] [--min-severity LVL] [--fail-on LVL] [--format summary|json]")
     std.sys.Stdio.eprintln("  blood-yara rules [--format json]")
     std.sys.Stdio.eprintln("  blood-yara tags [--format json]")

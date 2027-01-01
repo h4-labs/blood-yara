@@ -4,7 +4,7 @@ Zero-authority YARA-subset scanner, bounded hex/Thompson-NFA pattern engine, bin
 
 - **Core isolation:** `core/` and `wasm/` declare `deps: []`, `caps: []`, `test_caps: []`.
 - **Minimal CLI authority:** `cli/` declares `caps: [.Fs, .Stdio, .Env]` — zero `.Net`, zero `.Process`, zero `allow_ffi`.
-- **Zero-import WASM32:** [Live offline workbench](https://h4-labs.github.io/blood-yara/) (`248,993 B`, SHA-256 `fb0990cc45c172f4b3819d455e7419322bb2a9f5b981dc6dcaa10be2389d84b8`) — zero bytes leave your browser.
+- **Zero-import WASM32:** [Live offline workbench](https://h4-labs.github.io/blood-yara/) (`289,347 B` raw, SHA-256 `89278fb4f38ba77e7d7792d7b5d7ecf2034f4c324ce57867fa31ba3abf96b5f4`) — zero bytes leave your browser, built-in zero-script SVG HTML dossier export.
 
 ## Capabilities
 
@@ -14,7 +14,7 @@ Zero-authority YARA-subset scanner, bounded hex/Thompson-NFA pattern engine, bin
 - **Custom `.yar` loader:** supports `rule Name : tag1 tag2 { meta: ... strings: ... condition: ... }` with `1/2/3/4/any/all/none of them`, `$a and not $b`, `$a and $b`, and `$a or $b`.
 - **Tag & severity filtering:** `blood-yara tags [--format json]`, `--tag <TAG>`, `--min-severity <LVL>`, and SARIF 2.1.0 `properties.tags`.
 - **Format & entropy inspection:** PE/ELF/Mach-O/PDF/ZIP/script magic, 32/64-bit arch, section count & high-entropy section detection, and SHA-256 16-hex prefix.
-- **Outputs:** `summary`, `json`, `sarif` (2.1.0), and `csv` (CWE-1236 formula-injection safe).
+- **Outputs:** `summary`, `json`, `sarif` (2.1.0), `csv` (CWE-1236 formula-injection safe), and `html` (standalone zero-script dossier with strict CSP, inline SVG severity bar chart + Shannon entropy gauge meter, and redacted match previews).
 - **MCP server:** `blood-yara mcp` exposes 7 read-only stdio tools (`yara_scan`, `yara_meta`, `yara_rules`, `yara_tags`, `yara_explain_rule`, `yara_verify_models`, `yara_sarif`).
 - **Exhaustive invariant checks:** `blood-yara verify-models` validates hex jump bounds, regex state ceilings, and section-walker bounds with mutant-kill verification.
 
@@ -22,6 +22,7 @@ Zero-authority YARA-subset scanner, bounded hex/Thompson-NFA pattern engine, bin
 
 ```bash
 blood-yara scan sample.bin --format summary
+blood-yara scan sample.bin --format html > dossier.html
 blood-yara scan sample.bin --rules custom.yar --tag attack.t1055 --min-severity high --fail-on high --format sarif
 blood-yara scan-dir ./samples --tag attack.t1055 --min-severity high --fail-on critical --format summary
 blood-yara tags --format json

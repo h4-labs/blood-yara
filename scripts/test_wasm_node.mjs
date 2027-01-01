@@ -56,11 +56,15 @@ if (samplePath && fs.existsSync(samplePath)) {
   assert.ok(rep.matches.length >= 1, "expected at least 1 match on sample");
   const sarif = JSON.parse(await runCall(sample, samplePath, "sarif"));
   assert.equal(sarif.version, "2.1.0");
-  console.log(`PASS [4/4]: sample scanned in 0-import wasm32 (matches=${rep.matches.length}, format=${rep.meta.format}, sarif_res=${sarif.runs[0].results.length})`);
+  const html = await runCall(sample, samplePath, "html");
+  assert.ok(html.includes("default-src 'none'; style-src 'unsafe-inline';") && html.includes("<svg") && !html.includes("<script"));
+  console.log(`PASS [4/4]: sample scanned in 0-import wasm32 (matches=${rep.matches.length}, format=${rep.meta.format}, sarif_res=${sarif.runs[0].results.length}, html=${html.length}B)`);
 } else {
   const syn = new TextEncoder().encode("powershell -enc SQBFAFgA vssadmin delete shadows /all");
   const rep = JSON.parse(await runCall(syn, "drop.ps1", "json"));
   assert.ok(rep.matches.length >= 1, "expected synthetic match");
-  console.log(`PASS [4/4]: synthetic payload scanned in 0-import wasm32 (matches=${rep.matches.length})`);
+  const html = await runCall(syn, "drop.ps1", "html");
+  assert.ok(html.includes("default-src 'none'; style-src 'unsafe-inline';") && html.includes("<svg") && !html.includes("<script"));
+  console.log(`PASS [4/4]: synthetic payload + html dossier in 0-import wasm32 (matches=${rep.matches.length}, html=${html.length}B)`);
 }
 console.log("ALL WASM32 NODE RUNTIME TESTS PASSED");

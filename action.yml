@@ -12,9 +12,9 @@ inputs:
   version:
     description: "blood-yara release tag to download (SHA-256 verified)"
     required: false
-    default: "v0.8.0"
+    default: "v0.9.0"
   format:
-    description: "Output format: summary|json|sarif|csv"
+    description: "Output format: summary|json|sarif|csv|html"
     required: false
     default: "sarif"
   output:
