@@ -467,3 +467,17 @@ test "v0.12.0 yara diff tracks matches, RWX & entropy deltas, XSS safety & bad J
     let bad = diff_yara_report_bytes(std.bytes.of_str("{bad").view_of(), head_j.view_of(), "json")
     assert match bad { .Err(_) => true, .Ok(_) => false }
 }
+
+test "v0.13.0 yara diff emits SARIF 2.1.0 and XML-escaped JUnit XML" {
+    let base_j = std.bytes.of_str("{\"schema\":\"blood-yara-report/v1\",\"source\":\"v1<1>.bin\",\"meta\":{\"rwx_sections\":1,\"high_entropy_sections\":0},\"matches\":[{\"rule_id\":\"BYARA-001\",\"rule_name\":\"Old\",\"severity\":\"high\"},{\"rule_id\":\"BYARA-010\",\"rule_name\":\"Keep\",\"severity\":\"medium\"}]}")
+    let head_j = std.bytes.of_str("{\"schema\":\"blood-yara-report/v1\",\"source\":\"v2<2>.bin\",\"meta\":{\"rwx_sections\":2,\"high_entropy_sections\":1},\"matches\":[{\"rule_id\":\"BYARA-010\",\"rule_name\":\"Keep\",\"severity\":\"medium\"},{\"rule_id\":\"BYARA-056\",\"rule_name\":\"Ldr<script>&y\",\"severity\":\"critical\"}]}")
+    let sarif = match diff_yara_report_bytes(base_j.view_of(), head_j.view_of(), "sarif") { .Ok(s) => s, .Err(_) => { assert false; return } }
+    assert sarif.contains("\"version\":\"2.1.0\"") && sarif.contains("\"YARA-DIFF-INTRODUCED\"") && sarif.contains("\"YARA-DIFF-PERSISTED\"")
+    assert sarif.contains("\"baselineState\":\"new\"") && sarif.contains("\"rwx_delta\":[1,2]") && !sarif.contains("BYARA-001")
+    let ju = match diff_yara_report_bytes(base_j.view_of(), head_j.view_of(), "junit") { .Ok(s) => s, .Err(_) => { assert false; return } }
+    assert ju.contains("<testsuites name=\"blood-yara-diff\" tests=\"5\" failures=\"3\"")
+    assert ju.contains("value=\"v1&lt;1&gt;.bin\"") && ju.contains("Ldr&lt;script&gt;&amp;y") && !ju.contains("<script>")
+    let clean = std.bytes.of_str("{\"schema\":\"blood-yara-report/v1\",\"source\":\"c.bin\",\"meta\":{\"rwx_sections\":0,\"high_entropy_sections\":0},\"matches\":[]}")
+    let jclean = match diff_yara_report_bytes(clean.view_of(), clean.view_of(), "junit") { .Ok(s) => s, .Err(_) => { assert false; return } }
+    assert jclean.contains("tests=\"1\" failures=\"0\"") && jclean.contains("name=\"DIFF-CLEAN\"")
+}
