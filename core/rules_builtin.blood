@@ -623,5 +623,58 @@ pub fn builtin_yara_rules() -> Vec<YaraRule> {
                 YaraPattern { id: "$$rp5", kind: .Literal, raw: "/dev/shm/", nocase: false, wide: false, ascii: true, fullword: false, xor_scan: false },
             ]
         },
+        YaraRule {
+            id: "BYARA-053", name: "ADCS & Kerberos Ticket Abuse Tooling Markers", severity: .High
+            tags: ["attack.privilege-escalation", "attack.credential-access", "attack.t1649", "windows", "ad"]
+            description: "Matches strings associated with Active Directory Certificate Services (ESC*) or Kerberos ticket manipulation utilities."
+            remediation: "Audit ADCS templates (ESC1-ESC8), enforce EPA/PKINIT hardening, and review 4768/4769/4886/4887 events."
+            require_format: "", min_matches: 2u64, min_entropy: 0.0, condition: "2 of them"
+            patterns: [
+                YaraPattern { id: "$$ad1", kind: .Literal, raw: "Certipy", nocase: true, wide: true, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$ad2", kind: .Literal, raw: "Rubeus", nocase: true, wide: true, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$ad3", kind: .Literal, raw: "msPKI-Certificate-Name-Flag", nocase: false, wide: true, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$ad4", kind: .Literal, raw: "kerberoast", nocase: true, wide: true, ascii: true, fullword: false, xor_scan: false },
+            ]
+        },
+        YaraRule {
+            id: "BYARA-054", name: "Linux eBPF Rootkit & Syscall Hook Markers", severity: .High
+            tags: ["attack.persistence", "attack.defense-evasion", "attack.t1014", "linux", "ebpf"]
+            description: "Combines privileged eBPF helper primitives used for userspace memory tampering, return overrides, or getdents concealment."
+            remediation: "Restrict CAP_BPF/CAP_PERFMON, verify loaded BPF programs via bpftool, and enable kernel lockdown where feasible."
+            require_format: "", min_matches: 2u64, min_entropy: 0.0, condition: "2 of them"
+            patterns: [
+                YaraPattern { id: "$$eb1", kind: .Literal, raw: "bpf_probe_write_user", nocase: false, wide: false, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$eb2", kind: .Literal, raw: "bpf_override_return", nocase: false, wide: false, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$eb3", kind: .Literal, raw: "sys_enter_getdents", nocase: false, wide: false, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$eb4", kind: .Literal, raw: "BPF_PROG_TYPE_KPROBE", nocase: false, wide: false, ascii: true, fullword: false, xor_scan: false },
+            ]
+        },
+        YaraRule {
+            id: "BYARA-055", name: "Supply-Chain Package Install-Hook Dropper Markers", severity: .High
+            tags: ["attack.initial-access", "attack.execution", "attack.t1195.002", "supply-chain"]
+            description: "Combines package install lifecycle hooks with shell execution and outbound download indicators."
+            remediation: "Use lockfiles with --ignore-scripts in CI, inspect preinstall/postinstall hooks, and sandbox untrusted builds."
+            require_format: "", min_matches: 3u64, min_entropy: 0.0, condition: "3 of them"
+            patterns: [
+                YaraPattern { id: "$$sc1", kind: .Literal, raw: "postinstall", nocase: false, wide: false, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$sc2", kind: .Literal, raw: "preinstall", nocase: false, wide: false, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$sc3", kind: .Literal, raw: "child_process", nocase: false, wide: false, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$sc4", kind: .Literal, raw: "execSync", nocase: false, wide: false, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$sc5", kind: .Literal, raw: "curl ", nocase: false, wide: false, ascii: true, fullword: false, xor_scan: false },
+            ]
+        },
+        YaraRule {
+            id: "BYARA-056", name: "In-Memory Reflective Loader & FFI Execution Markers", severity: .Critical
+            tags: ["attack.defense-evasion", "attack.execution", "attack.t1620", "memory"]
+            description: "Combines executable memory allocation or anonymous memfd execution APIs typical of in-memory loaders."
+            remediation: "Review executable allocations, enforce W^X/CFG/CET policies, and audit runtime FFI usage."
+            require_format: "", min_matches: 2u64, min_entropy: 0.0, condition: "2 of them"
+            patterns: [
+                YaraPattern { id: "$$rm1", kind: .Literal, raw: "VirtualAlloc", nocase: false, wide: true, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$rm2", kind: .Literal, raw: "RtlMoveMemory", nocase: false, wide: true, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$rm3", kind: .Literal, raw: "mmap.PROT_EXEC", nocase: false, wide: false, ascii: true, fullword: false, xor_scan: false },
+                YaraPattern { id: "$$rm4", kind: .Literal, raw: "ctypes.CDLL", nocase: false, wide: false, ascii: true, fullword: false, xor_scan: false },
+            ]
+        },
     ]
 }

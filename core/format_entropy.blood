@@ -140,12 +140,20 @@ pub fn ru32_be(d: [u8], off: u64) -> Option<u32> {
     .Some((d[off].to_u32() << 24u32) | (d[off + 1u64].to_u32() << 16u32) | (d[off + 2u64].to_u32() << 8u32) | d[off + 3u64].to_u32())
 }
 
+pub fn ru64_le(d: [u8], off: u64) -> Option<u64> {
+    if off > d.len() || d.len() - off < 8u64 { return .None }
+    let lo = (ru32_le(d, off) ?? 0u32).to_u64()
+    let hi = (ru32_le(d, off + 4u64) ?? 0u32).to_u64()
+    .Some(lo | (hi << 32u64))
+}
+
 pub fn inspect_file_meta(data: [u8]) -> FileMeta {
     let fmt: FileFormat = .Unknown
     let is_64 = false
     let machine = "unknown"
     let sections: u64 = 0u64
     let hi_sec: u64 = 0u64
+    let rwx_sec: u64 = 0u64
 
     if data.len() >= 64u64 && data[0] == 0x4Du8 && data[1] == 0x5Au8 {
         fmt = .Pe
@@ -167,6 +175,10 @@ pub fn inspect_file_meta(data: [u8]) -> FileMeta {
                 if sh + 40u64 > data.len() { break }
                 let raw_sz = (ru32_le(data, sh + 16u64) ?? 0u32).to_u64()
                 let raw_ptr = (ru32_le(data, sh + 20u64) ?? 0u32).to_u64()
+                let chars = ru32_le(data, sh + 36u64) ?? 0u32
+                if (chars & 0xA0000000u32) == 0xA0000000u32 {
+                    rwx_sec += 1u64
+                }
                 if raw_sz > 256u64 && raw_ptr <= data.len() && raw_sz <= data.len() - raw_ptr {
                     if bytes_entropy(data[raw_ptr..(raw_ptr + raw_sz)]) >= 7.2 {
                         hi_sec += 1u64
@@ -183,6 +195,84 @@ pub fn inspect_file_meta(data: [u8]) -> FileMeta {
             0x3Eu16 => "x86_64"
             0xB7u16 => "arm64"
             _ => "elf-other"
+        }
+        // Parse little-endian ELF32/ELF64 program & section headers (bounded at 64 entries)
+        if data[5] == 1u8 {
+            if is_64 && data.len() >= 64u64 {
+                let phoff = ru64_le(data, 32u64) ?? 0u64
+                let phent = (ru16_le(data, 54u64) ?? 0u16).to_u64()
+                let phnum = (ru16_le(data, 56u64) ?? 0u16).to_u64()
+                let max_ph = if phnum > 64u64 { 64u64 } else { phnum }
+                if phent >= 56u64 && phoff <= data.len() {
+                    for i in 0u64..max_ph {
+                        if i > (data.len() - phoff) / phent { break }
+                        let ph = phoff + i * phent
+                        if ph > data.len() || data.len() - ph < 56u64 { break }
+                        let p_type = ru32_le(data, ph) ?? 0u32
+                        let p_flags = ru32_le(data, ph + 4u64) ?? 0u32
+                        if p_type == 1u32 && (p_flags & 0x3u32) == 0x3u32 {
+                            rwx_sec += 1u64
+                        }
+                    }
+                }
+                let shoff = ru64_le(data, 40u64) ?? 0u64
+                let shent = (ru16_le(data, 58u64) ?? 0u16).to_u64()
+                let shnum = (ru16_le(data, 60u64) ?? 0u16).to_u64()
+                sections = shnum
+                let max_sh = if shnum > 64u64 { 64u64 } else { shnum }
+                if shent >= 64u64 && shoff <= data.len() {
+                    for i in 0u64..max_sh {
+                        if i > (data.len() - shoff) / shent { break }
+                        let sh = shoff + i * shent
+                        if sh > data.len() || data.len() - sh < 64u64 { break }
+                        let s_type = ru32_le(data, sh + 4u64) ?? 0u32
+                        let s_off = ru64_le(data, sh + 24u64) ?? 0u64
+                        let s_sz = ru64_le(data, sh + 32u64) ?? 0u64
+                        if s_type != 8u32 && s_sz > 256u64 && s_off <= data.len() && s_sz <= data.len() - s_off {
+                            if bytes_entropy(data[s_off..(s_off + s_sz)]) >= 7.2 {
+                                hi_sec += 1u64
+                            }
+                        }
+                    }
+                }
+            } else if !is_64 && data.len() >= 52u64 {
+                let phoff = (ru32_le(data, 28u64) ?? 0u32).to_u64()
+                let phent = (ru16_le(data, 42u64) ?? 0u16).to_u64()
+                let phnum = (ru16_le(data, 44u64) ?? 0u16).to_u64()
+                let max_ph = if phnum > 64u64 { 64u64 } else { phnum }
+                if phent >= 32u64 && phoff <= data.len() {
+                    for i in 0u64..max_ph {
+                        if i > (data.len() - phoff) / phent { break }
+                        let ph = phoff + i * phent
+                        if ph > data.len() || data.len() - ph < 32u64 { break }
+                        let p_type = ru32_le(data, ph) ?? 0u32
+                        let p_flags = ru32_le(data, ph + 24u64) ?? 0u32
+                        if p_type == 1u32 && (p_flags & 0x3u32) == 0x3u32 {
+                            rwx_sec += 1u64
+                        }
+                    }
+                }
+                let shoff = (ru32_le(data, 32u64) ?? 0u32).to_u64()
+                let shent = (ru16_le(data, 46u64) ?? 0u16).to_u64()
+                let shnum = (ru16_le(data, 48u64) ?? 0u16).to_u64()
+                sections = shnum
+                let max_sh = if shnum > 64u64 { 64u64 } else { shnum }
+                if shent >= 40u64 && shoff <= data.len() {
+                    for i in 0u64..max_sh {
+                        if i > (data.len() - shoff) / shent { break }
+                        let sh = shoff + i * shent
+                        if sh > data.len() || data.len() - sh < 40u64 { break }
+                        let s_type = ru32_le(data, sh + 4u64) ?? 0u32
+                        let s_off = (ru32_le(data, sh + 16u64) ?? 0u32).to_u64()
+                        let s_sz = (ru32_le(data, sh + 20u64) ?? 0u32).to_u64()
+                        if s_type != 8u32 && s_sz > 256u64 && s_off <= data.len() && s_sz <= data.len() - s_off {
+                            if bytes_entropy(data[s_off..(s_off + s_sz)]) >= 7.2 {
+                                hi_sec += 1u64
+                            }
+                        }
+                    }
+                }
+            }
         }
     } else if data.len() >= 8u64 {
         let m = ru32_be(data, 0u64) ?? 0u32
@@ -224,5 +314,6 @@ pub fn inspect_file_meta(data: [u8]) -> FileMeta {
         sha256_prefix: sha256_hex_16(data)
         section_count: sections
         high_entropy_sections: hi_sec
+        rwx_sections: rwx_sec
     }
 }

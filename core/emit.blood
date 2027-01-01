@@ -61,7 +61,7 @@ pub fn csv_safe_cell(s: str) -> str {
 pub fn emit_summary(r: ScanReport) -> str {
     let out = std.bytes.Bytes.with_capacity(1024u64)
     out.push_str("blood-yara ${VERSION} | ${r.source_name}\n")
-    out.push_str("File: format=${file_format_str(r.meta.format)} arch=${r.meta.machine} size=${r.meta.size}B entropy=${r.meta.entropy} sha256_16=${r.meta.sha256_prefix} sections=${r.meta.section_count} (hi_ent=${r.meta.high_entropy_sections})\n")
+    out.push_str("File: format=${file_format_str(r.meta.format)} arch=${r.meta.machine} size=${r.meta.size}B entropy=${r.meta.entropy} sha256_16=${r.meta.sha256_prefix} sections=${r.meta.section_count} (hi_ent=${r.meta.high_entropy_sections}, rwx=${r.meta.rwx_sections})\n")
     out.push_str("Matches: ${r.matches.len()} (rules=${r.rules_loaded})\n")
     for m in r.matches {
         out.push_str("  [${severity_str(m.severity)}] ${m.rule_id} ${m.rule_name} (hits=${m.hits.len()})\n")
@@ -84,7 +84,7 @@ pub fn emit_json(r: ScanReport) -> str {
     push_json_str(mut out, r.meta.machine)
     out.push_str(",\"is_64bit\":${r.meta.is_64bit},\"size\":${r.meta.size},\"entropy\":${r.meta.entropy},\"sha256_16\":")
     push_json_str(mut out, r.meta.sha256_prefix)
-    out.push_str(",\"sections\":${r.meta.section_count},\"high_entropy_sections\":${r.meta.high_entropy_sections}},\"rules_loaded\":${r.rules_loaded},\"matches\":[")
+    out.push_str(",\"sections\":${r.meta.section_count},\"high_entropy_sections\":${r.meta.high_entropy_sections},\"rwx_sections\":${r.meta.rwx_sections}},\"rules_loaded\":${r.rules_loaded},\"matches\":[")
     for i in 0u64..r.matches.len() {
         if i > 0u64 { out.push_byte(44u8) }
         let m = r.matches[i]
@@ -321,7 +321,7 @@ pub fn emit_html(r: ScanReport) -> str {
     out.push_str("<div class=\"kpi\"><div class=\"lbl\">Format</div><div class=\"val\">${html_escape(file_format_str(r.meta.format))}</div></div>")
     out.push_str("<div class=\"kpi\"><div class=\"lbl\">Arch</div><div class=\"val\">${html_escape(r.meta.machine)}</div></div>")
     out.push_str("<div class=\"kpi\"><div class=\"lbl\">Entropy</div><div class=\"val\">${r.meta.entropy}</div></div>")
-    out.push_str("<div class=\"kpi\"><div class=\"lbl\">Sections</div><div class=\"val\">${r.meta.section_count} (${r.meta.high_entropy_sections} hi)</div></div>")
+    out.push_str("<div class=\"kpi\"><div class=\"lbl\">Sections</div><div class=\"val\">${r.meta.section_count} (${r.meta.high_entropy_sections} hi, ${r.meta.rwx_sections} rwx)</div></div>")
     out.push_str("<div class=\"kpi\"><div class=\"lbl\">Rules</div><div class=\"val\">${r.rules_loaded}</div></div>")
     out.push_str("<div class=\"kpi\"><div class=\"lbl\">Matches</div><div class=\"val\">${r.matches.len()}</div></div>")
     out.push_str("</div>")
@@ -369,5 +369,28 @@ pub fn emit_html(r: ScanReport) -> str {
     }
 
     out.push_str("<footer>Generated offline by blood-yara ${html_escape(VERSION)} (caps: [] core, linear-time Thompson NFA, zero scripts, strict CSP).</footer></body></html>")
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+pub fn emit_junit(r: ScanReport) -> str {
+    let total = r.matches.len()
+    let tests = if total == 0u64 { 1u64 } else { total }
+    let out = std.bytes.Bytes.with_capacity(2048u64)
+    out.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
+    out.push_str("<testsuites name=\"blood-yara\">\n")
+    out.push_str("  <testsuite name=\"${html_escape(r.source_name)}\" tests=\"${tests}\" failures=\"${total}\" errors=\"0\" skipped=\"0\">\n")
+    if total == 0u64 {
+        out.push_str("    <testcase classname=\"blood-yara\" name=\"YARA-CLEAN\"/>\n")
+    } else {
+        for m in r.matches {
+            let sev = severity_str(m.severity)
+            let cname = "blood-yara.${html_escape(m.rule_id)}"
+            let tname = "${html_escape(m.rule_id)} ${html_escape(m.rule_name)}"
+            let msg = "[${sev}] ${m.rule_name} (hits=${m.hits.len()})"
+            out.push_str("    <testcase classname=\"${cname}\" name=\"${tname}\">")
+            out.push_str("<failure message=\"${html_escape(msg)}\" type=\"${sev}\">${html_escape(m.description)}</failure></testcase>\n")
+        }
+    }
+    out.push_str("  </testsuite>\n</testsuites>\n")
     std.text.from_utf8_lossy(out.view_of())
 }

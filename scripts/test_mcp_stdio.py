@@ -12,7 +12,7 @@ try:
     live.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 99, "method": "initialize", "params": {"protocolVersion": "2026-07-28"}}) + "\n")
     live.stdin.flush()
     first = json.loads(live.stdout.readline())
-    assert first["id"] == 99 and first["result"]["serverInfo"]["version"] == "0.9.1", first
+    assert first["id"] == 99 and first["result"]["serverInfo"]["version"] == "0.10.0", first
     live.stdin.close()
     assert live.wait(timeout=10) == 0
 finally:
@@ -27,7 +27,7 @@ reqs = [
     {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "yara_meta", "arguments": {"path": SAMPLE}}},
     {"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "yara_rules", "arguments": {}}},
     {"jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": {"name": "yara_tags", "arguments": {}}},
-    {"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": "yara_explain_rule", "arguments": {"rule_id": "BYARA-052"}}},
+    {"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": "yara_explain_rule", "arguments": {"rule_id": "BYARA-056"}}},
     {"jsonrpc": "2.0", "id": 8, "method": "tools/call", "params": {"name": "yara_verify_models", "arguments": {}}},
     {"jsonrpc": "2.0", "id": 9, "method": "tools/call", "params": {"name": "yara_sarif", "arguments": {"path": SAMPLE}}},
     {"jsonrpc": "2.0", "id": 13, "method": "tools/call", "params": {"name": "yara_scan", "arguments": {"path": SAMPLE, "format": "html"}}},
@@ -43,7 +43,7 @@ by_id = {m.get("id"): m for m in msgs}
 
 assert len(msgs) == 14, f"expected 14 responses, got {len(msgs)}: {msgs}"
 assert by_id[1]["result"]["serverInfo"]["name"] == "blood-yara"
-assert by_id[1]["result"]["serverInfo"]["version"] == "0.9.1"
+assert by_id[1]["result"]["serverInfo"]["version"] == "0.10.0"
 assert len(by_id[2]["result"]["tools"]) == 7
 rep = json.loads(by_id[3]["result"]["content"][0]["text"])
 assert rep["schema"] == "blood-yara-report/v1"
@@ -51,10 +51,10 @@ assert len(rep["matches"]) >= 1
 meta = json.loads(by_id[4]["result"]["content"][0]["text"])
 assert "sha256_16" in meta
 rules = json.loads(by_id[5]["result"]["content"][0]["text"])
-assert len(rules["rules"]) == 52
+assert len(rules["rules"]) == 56
 tags = json.loads(by_id[6]["result"]["content"][0]["text"])
 assert len(tags["tags"]) >= 5
-assert "BYARA-052" in by_id[7]["result"]["content"][0]["text"]
+assert "BYARA-056" in by_id[7]["result"]["content"][0]["text"]
 assert by_id[1]["result"]["protocolVersion"] == "2026-07-28"
 vm = json.loads(by_id[8]["result"]["content"][0]["text"])
 assert vm["ok"] is True

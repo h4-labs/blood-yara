@@ -267,5 +267,16 @@ pub fn scan_bytes_with_rules(data: [u8], source_name: str, extra_rules: [YaraRul
             hits: [PatternHit { pattern_id: "entropy", offset: 0u64, modifier: "heuristic", preview: "H=${meta.entropy} hi_sec=${meta.high_entropy_sections}" }]
         })
     }
+    if is_exec && meta.rwx_sections >= 1u64 {
+        matches.push(RuleMatch {
+            rule_id: "BYARA-RWX-001"
+            rule_name: "Executable Contains Writable+Executable (RWX) Section or Segment"
+            severity: .High
+            tags: ["attack.defense-evasion", "attack.t1027", "rwx"]
+            description: "PE section (IMAGE_SCN_MEM_WRITE|EXECUTE) or ELF PT_LOAD segment (PF_W|PF_X) allows simultaneous write and execute."
+            remediation: "Enforce W^X memory protections and verify whether dynamic code generation or packing is expected."
+            hits: [PatternHit { pattern_id: "rwx", offset: 0u64, modifier: "heuristic", preview: "rwx_sections=${meta.rwx_sections}" }]
+        })
+    }
     ScanReport { source_name: source_name.clone(), meta: meta, rules_loaded: rules.len(), matches: matches, warnings: [] }
 }
