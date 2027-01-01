@@ -21,3 +21,27 @@ pub fn byara_scan(input: [u8], filename: [u8], fmt: [u8], mut out_buf: [u8]) -> 
     }
     n.to_i32()
 }
+
+@export("byara_diff")
+pub fn byara_diff(base: [u8], head: [u8], fmt: [u8], mut out_buf: [u8]) -> i32 {
+    let fmt_s = if fmt.len() == 0u64 { "json" } else { std.text.from_utf8_lossy(fmt) }
+    let result = match diff_yara_report_bytes(base, head, fmt_s) {
+        .Ok(s) => s
+        .Err(e) => {
+            let err_b = std.bytes.Bytes.new()
+            err_b.push_str("{\"error\":")
+            push_json_str(mut err_b, e)
+            err_b.push_byte(125u8)
+            std.text.from_utf8_lossy(err_b.view_of())
+        }
+    }
+    let rbytes = std.bytes.of_str(result)
+    let n = rbytes.len()
+    if n > out_buf.len() {
+        return -(n.to_i32())
+    }
+    for i in 0u64..n {
+        out_buf[i] = rbytes[i]
+    }
+    n.to_i32()
+}

@@ -1,0 +1,383 @@
+// Pure-Blood YARA, RWX & Entropy Temporal Diff Engine (deps: [], caps: []).
+// Compares two blood-yara-report/v1 JSON snapshots across signature matches, RWX sections,
+// and high-entropy packing counts using keyed std.SecureMap semantic keys, emitting JSON,
+// summary, Markdown, or standalone zero-script XSS-escaped Delta SVG.
+
+@derive(Eq, Show)
+pub struct YaraDiffItem {
+    pub state: str
+    pub category: str
+    pub rule_id: str
+    pub severity: str
+    pub key: str
+    pub label: str
+}
+
+@derive(Eq, Show)
+pub struct YaraDiffReport {
+    pub base_source: str
+    pub head_source: str
+    pub verdict: str
+    pub regression_score: u64
+    pub introduced_count: u64
+    pub fixed_count: u64
+    pub persisted_count: u64
+    pub base_rwx: u64
+    pub head_rwx: u64
+    pub base_hi_ent: u64
+    pub head_hi_ent: u64
+    pub items: Vec<YaraDiffItem>
+}
+
+fn yd_opt(cur: std.json.Cursor, name: str) -> Option<std.json.Cursor> {
+    try { cur.opt_field(name)? } catch { std.json.Bad { .. } => .None }
+}
+
+fn yd_str(cur: std.json.Cursor, name: str) -> str {
+    match yd_opt(cur, name) {
+        .Some(fc) => {
+            let s_opt: Option<str> = try { .Some(fc.as_str()?) } catch { std.json.Bad { .. } => .None }
+            match s_opt { .Some(s) => s, .None => "" }
+        }
+        .None => ""
+    }
+}
+
+fn yd_u64(cur: std.json.Cursor, name: str) -> u64 {
+    match yd_opt(cur, name) {
+        .Some(fc) => try { fc.as_u64()? } catch { std.json.Bad { .. } => 0u64 }
+        .None => 0u64
+    }
+}
+
+fn yd_next_elem(mut c: std.json.Cursor) -> Option<std.json.Cursor> {
+    try { c.next_elem()? } catch { std.json.Bad { .. } => .None }
+}
+
+fn yd_sip_key(tag: u8) -> std.crypto.SipKey {
+    std.crypto.SipKey.from_bytes([0x59u8, 0x41u8, 0x52u8, 0x41u8, 0x44u8, 0x49u8, 0x46u8, 0x46u8, tag, 0x23u8, 0x51u8, 0x89u8, 0xC4u8, 0x3Eu8, 0x72u8, 0x05u8])
+}
+
+fn yd_sev_weight(sev: str) -> u64 {
+    match std.text.ascii_lower_str(sev.trim().clone()) {
+        "critical" => 300u64
+        "high" => 200u64
+        "error" => 200u64
+        "medium" => 100u64
+        "warning" => 100u64
+        "low" => 50u64
+        _ => 25u64
+    }
+}
+
+fn yd_trunc(s: str, max_len: u64) -> str {
+    if s.len() <= max_len { return s.clone() }
+    let end = if max_len > 2u64 { max_len - 2u64 } else { max_len }
+    loop {
+        if end > 0u64 && !s.is_char_boundary(end) { end -= 1u64; continue }
+        break
+    }
+    "${s[0u64..end]}.."
+}
+
+fn yd_collect_report(raw: [u8]) -> Result<(str, u64, u64, Vec<YaraDiffItem>), str> {
+    if raw.len() == 0u64 { return .Err("empty JSON input") }
+    if raw.len() > 16777216u64 { return .Err("JSON input exceeds 16 MiB limit") }
+    let root = std.json.Cursor.new(raw)
+    let k_opt: Option<std.json.Kind> = try { .Some(root.kind()?) } catch { std.json.Bad { .. } => .None }
+    match k_opt { .Some(.Object) => {}, _ => return .Err("expected JSON object") }
+    let _chk = try { root.opt_field("__byara_syntax_check__")? } catch { std.json.Bad { .. } => return .Err("malformed JSON object") }
+
+    let schema = yd_str(root, "schema")
+    if schema.len() > 0u64 && schema != "blood-yara-report/v1" {
+        return .Err("unsupported schema '$schema' (expected blood-yara-report/v1)")
+    }
+    let src = yd_str(root, "source")
+    let src_name = if src.len() > 0u64 { src } else { "sample.bin" }
+
+    let rwx: u64 = 0u64
+    let hi_ent: u64 = 0u64
+    match yd_opt(root, "meta") {
+        .Some(mc) => {
+            rwx = yd_u64(mc, "rwx_sections")
+            hi_ent = yd_u64(mc, "high_entropy_sections")
+        }
+        .None => {}
+    }
+
+    let items: Vec<YaraDiffItem> = []
+    let seen: std.SecureMap<str, bool> = std.SecureMap.with_key(yd_sip_key(0x01u8))
+
+    match yd_opt(root, "matches") {
+        .Some(mc) => {
+            let cur = mc
+            loop (i: u64 = 0u64) {
+                if i >= 2048u64 { break }
+                let el = match yd_next_elem(mut cur) { .Some(x) => x, .None => break }
+                let rid = yd_str(el, "rule_id")
+                let rname = yd_str(el, "rule_name")
+                let sev = yd_str(el, "severity")
+                let key = "yara|${rid}|${rname}"
+                if !seen.contains_str(key) {
+                    seen.insert(key.clone(), true)
+                    let lbl = if rname.len() > 0u64 { "${rid}: ${rname}" } else { rid.clone() }
+                    items.push(YaraDiffItem {
+                        state: "", category: "match", rule_id: rid,
+                        severity: if sev.len() > 0u64 { std.text.ascii_lower_str(sev) } else { "medium" },
+                        key: key, label: lbl
+                    })
+                }
+                continue(i + 1u64)
+            }
+        }
+        .None => {}
+    }
+
+    .Ok((src_name, rwx, hi_ent, items))
+}
+
+pub fn diff_yara_reports(
+    base_src: str, base_rwx: u64, base_hi_ent: u64, base_items: [YaraDiffItem],
+    head_src: str, head_rwx: u64, head_hi_ent: u64, head_items: [YaraDiffItem]
+) -> YaraDiffReport {
+    let base_map: std.SecureMap<str, bool> = std.SecureMap.with_key(yd_sip_key(0x02u8))
+    let head_map: std.SecureMap<str, bool> = std.SecureMap.with_key(yd_sip_key(0x03u8))
+    for it in base_items { base_map.insert(it.key.clone(), true) }
+    for it in head_items { head_map.insert(it.key.clone(), true) }
+
+    let out: Vec<YaraDiffItem> = []
+    let intro: u64 = 0u64
+    let fixed: u64 = 0u64
+    let pers: u64 = 0u64
+    let reg_score: u64 = 0u64
+
+    for it in head_items {
+        if base_map.contains_str(it.key) {
+            pers += 1u64
+            let c = it.clone()
+            c.state = "persisted"
+            out.push(c)
+        } else {
+            intro += 1u64
+            reg_score += yd_sev_weight(it.severity)
+            let c = it.clone()
+            c.state = "introduced"
+            out.push(c)
+        }
+    }
+    for it in base_items {
+        if !head_map.contains_str(it.key) {
+            fixed += 1u64
+            let c = it.clone()
+            c.state = "fixed"
+            out.push(c)
+        }
+    }
+
+    // Structural binary hardening deltas: RWX sections & high-entropy packing
+    if head_rwx > base_rwx {
+        intro += 1u64
+        reg_score += 250u64
+        out.push(YaraDiffItem {
+            state: "introduced", category: "meta", rule_id: "BYARA-RWX-REG", severity: "critical",
+            key: "meta|rwx", label: "RWX sections increased (${base_rwx} -> ${head_rwx})"
+        })
+    } else if head_rwx < base_rwx {
+        fixed += 1u64
+        out.push(YaraDiffItem {
+            state: "fixed", category: "meta", rule_id: "BYARA-RWX-REG", severity: "critical",
+            key: "meta|rwx", label: "RWX sections reduced (${base_rwx} -> ${head_rwx})"
+        })
+    }
+    if head_hi_ent > base_hi_ent {
+        intro += 1u64
+        reg_score += 100u64
+        out.push(YaraDiffItem {
+            state: "introduced", category: "meta", rule_id: "BYARA-ENTROPY-REG", severity: "medium",
+            key: "meta|hi_ent", label: "High-entropy sections increased (${base_hi_ent} -> ${head_hi_ent})"
+        })
+    } else if head_hi_ent < base_hi_ent {
+        fixed += 1u64
+        out.push(YaraDiffItem {
+            state: "fixed", category: "meta", rule_id: "BYARA-ENTROPY-REG", severity: "medium",
+            key: "meta|hi_ent", label: "High-entropy sections reduced (${base_hi_ent} -> ${head_hi_ent})"
+        })
+    }
+
+    if reg_score > 1000u64 { reg_score = 1000u64 }
+
+    let verdict = if intro > 0u64 && fixed > 0u64 { "mixed" }
+        else if intro > 0u64 { "regressed" }
+        else if fixed > 0u64 && pers == 0u64 { "remediated" }
+        else if fixed > 0u64 { "improved" }
+        else { "unchanged" }
+
+    YaraDiffReport {
+        base_source: base_src.clone(), head_source: head_src.clone(),
+        verdict: verdict, regression_score: reg_score,
+        introduced_count: intro, fixed_count: fixed, persisted_count: pers,
+        base_rwx: base_rwx, head_rwx: head_rwx, base_hi_ent: base_hi_ent, head_hi_ent: head_hi_ent,
+        items: out
+    }
+}
+
+pub fn emit_yara_diff_json(d: YaraDiffReport) -> str {
+    let out = std.bytes.Bytes.with_capacity(1024u64)
+    out.push_str("{\"schema\":\"blood-yara-diff/v1\",\"version\":")
+    push_json_str(mut out, VERSION)
+    out.push_str(",\"base\":")
+    push_json_str(mut out, d.base_source)
+    out.push_str(",\"head\":")
+    push_json_str(mut out, d.head_source)
+    out.push_str(",\"verdict\":")
+    push_json_str(mut out, d.verdict)
+    out.push_str(",\"regression_score\":${d.regression_score},\"introduced_count\":${d.introduced_count},\"fixed_count\":${d.fixed_count},\"persisted_count\":${d.persisted_count},\"rwx_delta\":[${d.base_rwx},${d.head_rwx}],\"high_entropy_delta\":[${d.base_hi_ent},${d.head_hi_ent}],\"items\":[")
+    for i in 0u64..d.items.len() {
+        if i > 0u64 { out.push_byte(44u8) }
+        let it = d.items[i]
+        out.push_str("{\"state\":")
+        push_json_str(mut out, it.state)
+        out.push_str(",\"category\":")
+        push_json_str(mut out, it.category)
+        out.push_str(",\"rule_id\":")
+        push_json_str(mut out, it.rule_id)
+        out.push_str(",\"severity\":")
+        push_json_str(mut out, it.severity)
+        out.push_str(",\"label\":")
+        push_json_str(mut out, it.label)
+        out.push_byte(125u8)
+    }
+    out.push_str("]}")
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+pub fn emit_yara_diff_summary(d: YaraDiffReport) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("blood-yara diff ${VERSION}: ${d.base_source} -> ${d.head_source}\n")
+    out.push_str("verdict=${d.verdict} regression_score=${d.regression_score}/1000 introduced=${d.introduced_count} fixed=${d.fixed_count} persisted=${d.persisted_count} rwx=${d.base_rwx}->${d.head_rwx} hi_ent=${d.base_hi_ent}->${d.head_hi_ent}\n")
+    for it in d.items {
+        out.push_str("  [${it.state}] [${it.category}/${it.severity}] ${it.label}\n")
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+pub fn emit_yara_diff_md(d: YaraDiffReport) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("# blood-yara Diff: ${d.base_source} -> ${d.head_source}\n\n")
+    out.push_str("- **Verdict:** `${d.verdict}` | **Regression score:** `${d.regression_score}/1000`\n")
+    out.push_str("- **Introduced:** `${d.introduced_count}` | **Fixed:** `${d.fixed_count}` | **Persisted:** `${d.persisted_count}`\n")
+    out.push_str("- **RWX sections:** `${d.base_rwx} -> ${d.head_rwx}` | **High-entropy sections:** `${d.base_hi_ent} -> ${d.head_hi_ent}`\n\n")
+    if d.items.len() > 0u64 {
+        out.push_str("| State | Category | Severity | Finding |\n| --- | --- | --- | --- |\n")
+        for it in d.items {
+            out.push_str("| `${it.state}` | `${it.category}` | `${it.severity}` | ${it.label} |\n")
+        }
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+fn yd_lane_height(count: u64, cap: u64) -> u64 {
+    if count == 0u64 { return 0u64 }
+    let shown = if count > cap { cap } else { count }
+    let extra: u64 = if count > cap { 16u64 } else { 0u64 }
+    30u64 + shown * 16u64 + extra + 12u64
+}
+
+fn yd_push_lane(mut out: std.bytes.Bytes, y: u64, title: str, items: [YaraDiffItem], want: str, cap: u64, fg: str, bg: str, bd: str) -> u64 {
+    let matched: Vec<str> = []
+    for it in items {
+        if it.state == want {
+            matched.push("[${it.category}/${it.severity}] ${it.label}")
+        }
+    }
+    if matched.len() == 0u64 { return y }
+    let h = yd_lane_height(matched.len(), cap) - 8u64
+    let shown = if matched.len() > cap { cap } else { matched.len() }
+    out.push_str("<rect x=\"20\" y=\"${y}\" width=\"840\" height=\"${h}\" rx=\"6\" fill=\"${bg}\" stroke=\"${bd}\"/>")
+    out.push_str("<text x=\"32\" y=\"${y + 18u64}\" fill=\"${fg}\" font-size=\"11\" font-weight=\"700\" font-family=\"ui-monospace,monospace\">${html_escape(title)} (${matched.len()})</text>")
+    let ly = y + 34u64
+    for i in 0u64..shown {
+        out.push_str("<text x=\"36\" y=\"${ly}\" fill=\"#e6edf3\" font-size=\"10.5\" font-family=\"ui-monospace,monospace\">${html_escape(yd_trunc(matched[i], 96u64))}</text>")
+        ly += 16u64
+    }
+    if matched.len() > cap {
+        out.push_str("<text x=\"36\" y=\"${ly}\" fill=\"#8b949e\" font-size=\"10\" font-family=\"ui-monospace,monospace\">... +${matched.len() - cap} more</text>")
+    }
+    y + h + 10u64
+}
+
+/// Emits a standalone zero-script XSS-escaped YARA/RWX/Entropy Delta SVG (`caps: []`).
+pub fn emit_yara_diff_svg(d: YaraDiffReport) -> str {
+    let cap: u64 = 12u64
+    let lh = yd_lane_height(d.introduced_count, cap) + yd_lane_height(d.persisted_count, cap) + yd_lane_height(d.fixed_count, cap)
+    let empty_h: u64 = if lh == 0u64 { 40u64 } else { 0u64 }
+    let svg_h: u64 = 124u64 + lh + empty_h
+
+    let v_fg = if d.verdict == "regressed" { "#ff8e98" }
+        else if d.verdict == "mixed" { "#e3b341" }
+        else if d.verdict == "remediated" || d.verdict == "improved" { "#7ee787" }
+        else { "#8b949e" }
+    let v_bg = if d.verdict == "regressed" { "#49161b" }
+        else if d.verdict == "mixed" { "#3a2d0f" }
+        else if d.verdict == "remediated" || d.verdict == "improved" { "#122618" }
+        else { "#21262d" }
+
+    let out = std.bytes.Bytes.new()
+    out.push_str("<svg xmlns=\"http://www.w3.org/2000/svg\" role=\"img\" aria-label=\"yara signature diff\" data-verdict=\"${d.verdict}\" viewBox=\"0 0 880 ${svg_h}\" width=\"880\" height=\"${svg_h}\" style=\"background:#0d1117;border:1px solid #30363d;border-radius:8px\">")
+    out.push_str("<text x=\"20\" y=\"28\" fill=\"#e6edf3\" font-family=\"ui-monospace,monospace\" font-size=\"13\" font-weight=\"700\">blood-yara Delta: ${html_escape(yd_trunc(d.base_source, 32u64))} -&gt; ${html_escape(yd_trunc(d.head_source, 32u64))}</text>")
+    out.push_str("<rect x=\"742\" y=\"11\" width=\"118\" height=\"24\" rx=\"12\" fill=\"${v_bg}\" stroke=\"${v_fg}\"/>")
+    out.push_str("<text x=\"801\" y=\"27\" text-anchor=\"middle\" fill=\"${v_fg}\" font-family=\"ui-monospace,monospace\" font-size=\"10.5\" font-weight=\"700\">${std.text.ascii_upper_str(d.verdict)}</text>")
+    out.push_str("<text x=\"20\" y=\"52\" fill=\"#8b949e\" font-family=\"ui-monospace,monospace\" font-size=\"11\">regression_score=${d.regression_score}/1000 | introduced=${d.introduced_count} | fixed=${d.fixed_count} | rwx=${d.base_rwx}-&gt;${d.head_rwx} | hi_ent=${d.base_hi_ent}-&gt;${d.head_hi_ent}</text>")
+
+    let max_c: u64 = 1u64
+    if d.introduced_count > max_c { max_c = d.introduced_count }
+    if d.fixed_count > max_c { max_c = d.fixed_count }
+    if d.persisted_count > max_c { max_c = d.persisted_count }
+    let bi = if d.introduced_count > 0u64 { (d.introduced_count * 260u64) / max_c } else { 0u64 }
+    let bp = if d.persisted_count > 0u64 { (d.persisted_count * 260u64) / max_c } else { 0u64 }
+    let bf = if d.fixed_count > 0u64 { (d.fixed_count * 260u64) / max_c } else { 0u64 }
+    out.push_str("<rect x=\"20\" y=\"68\" width=\"260\" height=\"12\" rx=\"3\" fill=\"#21262d\"/>")
+    if bi > 0u64 { out.push_str("<rect x=\"20\" y=\"68\" width=\"${if bi < 4u64 { 4u64 } else { bi }}\" height=\"12\" rx=\"3\" fill=\"#f85149\"/>") }
+    out.push_str("<text x=\"20\" y=\"94\" fill=\"#ff8e98\" font-size=\"10\" font-family=\"ui-monospace,monospace\">introduced (${d.introduced_count})</text>")
+    out.push_str("<rect x=\"310\" y=\"68\" width=\"260\" height=\"12\" rx=\"3\" fill=\"#21262d\"/>")
+    if bp > 0u64 { out.push_str("<rect x=\"310\" y=\"68\" width=\"${if bp < 4u64 { 4u64 } else { bp }}\" height=\"12\" rx=\"3\" fill=\"#d29922\"/>") }
+    out.push_str("<text x=\"310\" y=\"94\" fill=\"#e3b341\" font-size=\"10\" font-family=\"ui-monospace,monospace\">persisted (${d.persisted_count})</text>")
+    out.push_str("<rect x=\"600\" y=\"68\" width=\"260\" height=\"12\" rx=\"3\" fill=\"#21262d\"/>")
+    if bf > 0u64 { out.push_str("<rect x=\"600\" y=\"68\" width=\"${if bf < 4u64 { 4u64 } else { bf }}\" height=\"12\" rx=\"3\" fill=\"#3fb950\"/>") }
+    out.push_str("<text x=\"600\" y=\"94\" fill=\"#7ee787\" font-size=\"10\" font-family=\"ui-monospace,monospace\">fixed (${d.fixed_count})</text>")
+
+    let cy: u64 = 112u64
+    cy = yd_push_lane(mut out, cy, "Introduced Matches / RWX / Entropy Regressions", d.items.view_of(), "introduced", cap, "#ff8e98", "#251215", "#6e2228")
+    cy = yd_push_lane(mut out, cy, "Persisted Matches", d.items.view_of(), "persisted", cap, "#e3b341", "#241b0c", "#6b4e16")
+    cy = yd_push_lane(mut out, cy, "Fixed / Remediated Findings", d.items.view_of(), "fixed", cap, "#7ee787", "#112116", "#2f5b3a")
+    if lh == 0u64 {
+        out.push_str("<text x=\"20\" y=\"${cy + 16u64}\" fill=\"#8b949e\" font-family=\"ui-monospace,monospace\" font-size=\"11\">No signature, RWX, or high-entropy section deltas detected.</text>")
+    }
+    out.push_str("</svg>")
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+pub fn render_yara_diff(d: YaraDiffReport, fmt: str) -> Result<str, str> {
+    match std.text.ascii_lower_str(fmt.trim().clone()) {
+        "json" => .Ok(emit_yara_diff_json(d))
+        "svg" => .Ok(emit_yara_diff_svg(d))
+        "md" => .Ok(emit_yara_diff_md(d))
+        "markdown" => .Ok(emit_yara_diff_md(d))
+        "summary" => .Ok(emit_yara_diff_summary(d))
+        "text" => .Ok(emit_yara_diff_summary(d))
+        _ => .Err("unsupported diff format '$fmt' (expected summary|json|md|svg)")
+    }
+}
+
+pub fn diff_yara_report_bytes(base: [u8], head: [u8], fmt: str) -> Result<str, str> {
+    let (bs, br, bh, bi) = yd_collect_report(base)?
+    let (hs, hr, hh, hi) = yd_collect_report(head)?
+    let d = diff_yara_reports(bs, br, bh, bi.view_of(), hs, hr, hh, hi.view_of())
+    render_yara_diff(d, fmt)
+}
+
+pub fn diff_yara_report_obj(base: [u8], head: [u8]) -> Result<YaraDiffReport, str> {
+    let (bs, br, bh, bi) = yd_collect_report(base)?
+    let (hs, hr, hh, hi) = yd_collect_report(head)?
+    .Ok(diff_yara_reports(bs, br, bh, bi.view_of(), hs, hr, hh, hi.view_of()))
+}
