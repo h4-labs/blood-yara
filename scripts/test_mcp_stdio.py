@@ -7,6 +7,18 @@ import sys
 BIN = sys.argv[1]
 SAMPLE = sys.argv[2]
 
+live = subprocess.Popen([BIN, "mcp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+try:
+    live.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 99, "method": "initialize", "params": {"protocolVersion": "2026-07-28"}}) + "\n")
+    live.stdin.flush()
+    first = json.loads(live.stdout.readline())
+    assert first["id"] == 99 and first["result"]["serverInfo"]["version"] == "0.9.1", first
+    live.stdin.close()
+    assert live.wait(timeout=10) == 0
+finally:
+    if live.poll() is None:
+        live.kill()
+
 reqs = [
     {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2026-07-28"}},
     {"jsonrpc": "2.0", "method": "notifications/initialized"},
@@ -31,7 +43,7 @@ by_id = {m.get("id"): m for m in msgs}
 
 assert len(msgs) == 14, f"expected 14 responses, got {len(msgs)}: {msgs}"
 assert by_id[1]["result"]["serverInfo"]["name"] == "blood-yara"
-assert by_id[1]["result"]["serverInfo"]["version"] == "0.9.0"
+assert by_id[1]["result"]["serverInfo"]["version"] == "0.9.1"
 assert len(by_id[2]["result"]["tools"]) == 7
 rep = json.loads(by_id[3]["result"]["content"][0]["text"])
 assert rep["schema"] == "blood-yara-report/v1"
@@ -57,4 +69,4 @@ assert by_id[10]["error"]["code"] == -32602
 assert by_id[11]["error"]["code"] == -32601
 assert by_id[12]["error"]["code"] == -32600
 assert sum(1 for m in msgs if m.get("id") is None and m.get("error", {}).get("code") == -32700) == 1
-print("MCP STDIO SUITE PASSED: 14/14 checks (7 tools, html dossier, errors -32600/-32601/-32602/-32700)")
+print("MCP STDIO SUITE PASSED: 15/15 checks (streaming stdio, 7 tools, html dossier, errors -32600/-32601/-32602/-32700)")
