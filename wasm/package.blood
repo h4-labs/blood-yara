@@ -1,6 +1,6 @@
 Package {
     name: "blood_yara_wasm"
-    version: "0.13.0"
+    version: "0.14.0"
     deps: [
         Dep { name: "blood_yara_core", source: .Path { path: "../core" }, caps: [] }
     ]
