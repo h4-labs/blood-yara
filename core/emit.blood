@@ -340,6 +340,9 @@ pub fn emit_html(r: ScanReport) -> str {
     }
     out.push_str("<text x=\"492\" y=\"147\" fill=\"#8b949e\" font-size=\"12\" font-family=\"ui-monospace,monospace\">${r.meta.entropy}</text>")
     out.push_str("</svg></div>")
+    out.push_str("<div class=\"panel\" style=\"overflow-x:auto\"><h2>Sliding-Window Entropy Profile &amp; RWX Surface (SVG)</h2>")
+    emit_entropy_svg_into(mut out, r)
+    out.push_str("</div>")
 
     out.push_str("<h2>Rule Matches (${r.matches.len()})</h2>")
     if r.matches.len() == 0u64 {
@@ -369,6 +372,50 @@ pub fn emit_html(r: ScanReport) -> str {
     }
 
     out.push_str("<footer>Generated offline by blood-yara ${html_escape(VERSION)} (caps: [] core, linear-time Thompson NFA, zero scripts, strict CSP).</footer></body></html>")
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+pub fn emit_entropy_svg_into(mut out: std.bytes.Bytes, r: ScanReport) {
+    let nb = r.meta.entropy_bins.len()
+    let svg_w: u64 = 720u64
+    let svg_h: u64 = 186u64
+    let plot_x: u64 = 48u64
+    let plot_y: u64 = 42u64
+    let plot_w: u64 = 640u64
+    let plot_h: u64 = 104u64
+    let thresh_y = plot_y + plot_h - (720u64 * plot_h) / 800u64
+
+    out.push_str("<svg xmlns=\"http://www.w3.org/2000/svg\" role=\"img\" aria-label=\"sliding-window entropy profile\" viewBox=\"0 0 ${svg_w} ${svg_h}\" width=\"${svg_w}\" height=\"${svg_h}\" style=\"background:#0d1117;border:1px solid #30363d;border-radius:8px\">")
+    out.push_str("<text x=\"16\" y=\"24\" fill=\"#e6edf3\" font-family=\"ui-monospace,monospace\" font-size=\"12\" font-weight=\"700\">Entropy Profile: ${html_escape(r.source_name)} | bins=${nb} | hi_sec=${r.meta.high_entropy_sections} | rwx=${r.meta.rwx_sections}</text>")
+    if r.meta.rwx_sections > 0u64 {
+        out.push_str("<rect x=\"648\" y=\"10\" width=\"56\" height=\"16\" rx=\"3\" fill=\"#f85149\"/>")
+        out.push_str("<text x=\"676\" y=\"21\" text-anchor=\"middle\" fill=\"#0d1117\" font-family=\"ui-monospace,monospace\" font-size=\"9\" font-weight=\"700\">RWX:${r.meta.rwx_sections}</text>")
+    }
+    out.push_str("<rect x=\"$plot_x\" y=\"$plot_y\" width=\"$plot_w\" height=\"$plot_h\" rx=\"4\" fill=\"#161b22\" stroke=\"#30363d\"/>")
+    out.push_str("<text x=\"12\" y=\"${plot_y + 10u64}\" fill=\"#8b949e\" font-family=\"ui-monospace,monospace\" font-size=\"9\">8.0</text>")
+    out.push_str("<text x=\"12\" y=\"${thresh_y + 3u64}\" fill=\"#f85149\" font-family=\"ui-monospace,monospace\" font-size=\"9\">7.2</text>")
+    out.push_str("<text x=\"12\" y=\"${plot_y + plot_h}\" fill=\"#8b949e\" font-family=\"ui-monospace,monospace\" font-size=\"9\">0.0</text>")
+    if nb == 0u64 {
+        out.push_str("<text x=\"360\" y=\"98\" text-anchor=\"middle\" fill=\"#8b949e\" font-family=\"ui-monospace,monospace\" font-size=\"11\">Empty file (0 bytes)</text>")
+    } else {
+        let slot_w = plot_w / nb
+        let bar_w = if slot_w > 4u64 { slot_w - 2u64 } else { 2u64 }
+        for i in 0u64..nb {
+            let v = if r.meta.entropy_bins[i] > 800u64 { 800u64 } else { r.meta.entropy_bins[i] }
+            let bh = (v * plot_h) / 800u64
+            let bx = plot_x + i * slot_w + 1u64
+            let by = plot_y + plot_h - bh
+            let col = if v >= 720u64 { "#ff7b72" } else if v >= 600u64 { "#d29922" } else { "#3fb950" }
+            out.push_str("<rect data-entropy-bin=\"$v\" x=\"$bx\" y=\"$by\" width=\"$bar_w\" height=\"$bh\" rx=\"1\" fill=\"$col\"><title>bin ${i + 1u64}/${nb}: ${v / 100u64}.${(v % 100u64) / 10u64}${v % 10u64} bits/byte</title></rect>")
+        }
+    }
+    out.push_str("<line x1=\"$plot_x\" y1=\"$thresh_y\" x2=\"${plot_x + plot_w}\" y2=\"$thresh_y\" stroke=\"#f85149\" stroke-width=\"1.2\" stroke-dasharray=\"5,3\"/>")
+    out.push_str("<text x=\"16\" y=\"172\" fill=\"#8b949e\" font-family=\"ui-monospace,monospace\" font-size=\"10\">Legend: <tspan fill=\"#ff7b72\">&gt;=7.2 packed/encrypted</tspan> · <tspan fill=\"#d29922\">6.0-7.2 dense</tspan> · <tspan fill=\"#3fb950\">&lt;6.0 normal</tspan> · <tspan fill=\"#f85149\">dashed = 7.2 threshold</tspan></text></svg>")
+}
+
+pub fn emit_entropy_svg(r: ScanReport) -> str {
+    let out = std.bytes.Bytes.with_capacity(2048u64)
+    emit_entropy_svg_into(mut out, r)
     std.text.from_utf8_lossy(out.view_of())
 }
 

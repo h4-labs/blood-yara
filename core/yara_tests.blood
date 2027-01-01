@@ -433,3 +433,23 @@ test "v0.10.0 rwx pe/elf detection, junit xml, and BYARA-053..056" {
     }
     assert jc.contains("tests=\"1\" failures=\"0\"") && jc.contains("YARA-CLEAN")
 }
+
+test "v0.11.0 entropy-svg renders sliding-window bars, RWX pill, and escapes XSS" {
+    let buf: Vec<u8> = []
+    for i in 0u64..1024u64 {
+        buf.push(((i * 131u64 + 17u64) % 256u64).to_u8())
+    }
+    let rep = scan_bytes_with_rules(buf.view_of(), "pack<x>.bin", [])
+    assert rep.meta.entropy_bins.len() == 32u64
+    rep.meta.rwx_sections = 2u64
+    let svg = match render_report(rep, "entropy-svg") { .Ok(s) => s, .Err(_) => "" }
+    assert svg.contains("aria-label=\"sliding-window entropy profile\"")
+    assert svg.contains("data-entropy-bin=")
+    assert svg.contains("RWX:2")
+    assert svg.contains("pack&lt;x&gt;.bin")
+    assert !svg.contains("<script")
+    let html = emit_html(rep)
+    assert html.contains("Sliding-Window Entropy Profile")
+    assert html.contains("aria-label=\"sliding-window entropy profile\"")
+    assert !html.contains("<script")
+}

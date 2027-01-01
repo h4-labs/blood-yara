@@ -1,6 +1,6 @@
 Package {
     name: "blood_yara"
-    version: "0.10.0"
+    version: "0.11.0"
     entry: "main"
     deps: [
         Dep { name: "blood_yara_core", source: .Path { path: "../core" }, caps: [] }

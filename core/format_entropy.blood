@@ -305,6 +305,19 @@ pub fn inspect_file_meta(data: [u8]) -> FileMeta {
             machine = "text"
         }
     }
+    let ebins: Vec<u64> = []
+    if data.len() > 0u64 {
+        let n_bins: u64 = if data.len() < 32u64 { data.len() } else { 32u64 }
+        for bi in 0u64..n_bins {
+            let start = (bi * data.len()) / n_bins
+            let end = ((bi + 1u64) * data.len()) / n_bins
+            if end <= start { continue }
+            let win_end = if end - start > 16384u64 { start + 16384u64 } else { end }
+            let h = bytes_entropy(data[start..win_end])
+            let clamped = if h < 0.0 { 0.0 } else if h > 8.0 { 8.0 } else { h }
+            ebins.push((clamped * 100.0).to_u64())
+        }
+    }
     FileMeta {
         format: fmt
         size: data.len()
@@ -315,5 +328,6 @@ pub fn inspect_file_meta(data: [u8]) -> FileMeta {
         section_count: sections
         high_entropy_sections: hi_sec
         rwx_sections: rwx_sec
+        entropy_bins: ebins
     }
 }

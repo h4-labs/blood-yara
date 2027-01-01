@@ -12,7 +12,7 @@ try:
     live.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 99, "method": "initialize", "params": {"protocolVersion": "2026-07-28"}}) + "\n")
     live.stdin.flush()
     first = json.loads(live.stdout.readline())
-    assert first["id"] == 99 and first["result"]["serverInfo"]["version"] == "0.10.0", first
+    assert first["id"] == 99 and first["result"]["serverInfo"]["version"] == "0.11.0", first
     live.stdin.close()
     assert live.wait(timeout=10) == 0
 finally:
@@ -43,7 +43,7 @@ by_id = {m.get("id"): m for m in msgs}
 
 assert len(msgs) == 14, f"expected 14 responses, got {len(msgs)}: {msgs}"
 assert by_id[1]["result"]["serverInfo"]["name"] == "blood-yara"
-assert by_id[1]["result"]["serverInfo"]["version"] == "0.10.0"
+assert by_id[1]["result"]["serverInfo"]["version"] == "0.11.0"
 assert len(by_id[2]["result"]["tools"]) == 7
 rep = json.loads(by_id[3]["result"]["content"][0]["text"])
 assert rep["schema"] == "blood-yara-report/v1"
@@ -64,7 +64,7 @@ assert sarif["version"] == "2.1.0"
 assert sarif["$schema"] == "https://json.schemastore.org/sarif-2.1.0.json"
 assert all(len(r["properties"]["tags"]) > 0 for r in sarif["runs"][0]["tool"]["driver"]["rules"])
 html_out = by_id[13]["result"]["content"][0]["text"]
-assert "default-src 'none'; style-src 'unsafe-inline';" in html_out and "<svg" in html_out and "<script" not in html_out
+assert "default-src 'none'; style-src 'unsafe-inline';" in html_out and "<svg" in html_out and "sliding-window entropy profile" in html_out and "<script" not in html_out
 assert by_id[10]["error"]["code"] == -32602
 assert by_id[11]["error"]["code"] == -32601
 assert by_id[12]["error"]["code"] == -32600

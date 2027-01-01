@@ -8,8 +8,9 @@ pub fn render_report(r: ScanReport, fmt: str) -> Result<str, str> {
         "sarif" => .Ok(emit_sarif(r))
         "csv" => .Ok(emit_csv(r))
         "html" => .Ok(emit_html(r))
+        "entropy-svg" => .Ok(emit_entropy_svg(r))
         "junit" => .Ok(emit_junit(r))
-        _ => .Err("unsupported format '$fmt' (expected summary|json|sarif|csv|html|junit)")
+        _ => .Err("unsupported format '$fmt' (expected summary|json|sarif|csv|html|entropy-svg|junit)")
     }
 }
 
