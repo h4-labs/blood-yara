@@ -14,7 +14,7 @@ case "$(uname -m)" in
 esac
 
 tag="$VERSION"
-[ "$tag" = "latest" ] && tag="$(curl -fsSL "https://api.github.com/repos/$REPO/releases/latest" | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
+[ "$tag" = "latest" ] && tag="$(curl -fsSLI -o /dev/null -w '%{url_effective}' "https://github.com/$REPO/releases/latest" | sed -n 's#.*/releases/tag/\([^/?#]*\).*#\1#p')"
 [ -n "$tag" ] || { echo "$BIN: could not resolve release tag" >&2; exit 1; }
 
 asset="${BIN}-${tag}-${target}.tar.gz"
@@ -24,7 +24,7 @@ trap 'rm -rf "$tmp"' EXIT
 
 curl -fsSL "${base}/${asset}" -o "${tmp}/${asset}"
 curl -fsSL "${base}/SHA256SUMS.txt" -o "${tmp}/SHA256SUMS.txt"
-expected="$(grep " ${asset}\$" "${tmp}/SHA256SUMS.txt" | awk '{print $1}')"
+expected="$(awk -v f="$asset" '$2 == f || $2 == "*" f { print $1; exit }' "${tmp}/SHA256SUMS.txt")"
 actual="$(sha256sum "${tmp}/${asset}" | awk '{print $1}')"
 [ -n "$expected" ] && [ "$expected" = "$actual" ] || { echo "$BIN: SHA-256 verification failed for ${asset}" >&2; exit 1; }
 
