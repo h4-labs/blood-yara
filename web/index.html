@@ -18,20 +18,24 @@
   .drop.over, .drop:hover { border-color:var(--blue); }
   .drop input { display:none; }
   .status { margin-top:10px; color:var(--dim); font-size:12px; }
-  .kpis { display:grid; grid-template-columns:repeat(auto-fit,minmax(145px,1fr)); gap:10px; margin:16px 0; }
-  .kpi { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:10px 12px; }
-  .kpi .lbl { color:var(--dim); font-size:11px; }
-  .kpi .val { font-size:19px; font-weight:700; margin-top:2px; word-break:break-all; }
+  .kpis { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:10px; margin:16px 0; }
+  @media (max-width:720px) { .kpis { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+  .kpi { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:10px 12px; min-width:0; }
+  .kpi .lbl { color:var(--dim); font-size:11px; white-space:nowrap; }
+  .kpi .val { font-size:19px; font-weight:700; margin-top:2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .tabs, .pills { display:flex; flex-wrap:wrap; gap:6px; margin:12px 0; }
   .tabs { border-bottom:1px solid var(--line); padding-bottom:8px; }
   button.tab, button.btn, button.pill { background:var(--panel); color:var(--fg); border:1px solid var(--line); border-radius:6px; padding:5px 11px; font:inherit; cursor:pointer; font-size:12px; }
+  button.btn.primary { border-color:var(--blue); color:#fff; background:#1f6feb; }
   button.pill { border-radius:999px; padding:3px 9px; font-size:11px; }
   button.tab.active, button.pill.active { border-color:var(--blue); color:var(--blue); background:#1f2937; }
   .toolbar { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:10px; align-items:center; }
+  .tbl-wrap { overflow-x:auto; }
   table { width:100%; border-collapse:collapse; font-size:12px; background:var(--panel); border:1px solid var(--line); }
-  th, td { text-align:left; padding:7px 9px; border-bottom:1px solid var(--line); vertical-align:top; word-break:break-word; }
-  th { color:var(--dim); background:#1c2128; }
-  .sev { padding:1px 6px; border-radius:4px; font-size:11px; font-weight:700; text-transform:uppercase; }
+  th, td { text-align:left; padding:7px 9px; border-bottom:1px solid var(--line); vertical-align:top; word-break:normal; overflow-wrap:anywhere; }
+  th { color:var(--dim); background:#1c2128; white-space:nowrap; }
+  #panel-matches td:nth-child(1), #panel-matches td:nth-child(2), #panel-rules td:nth-child(1), #panel-rules td:nth-child(2) { white-space:nowrap; }
+  .sev { display:inline-block; padding:1px 6px; border-radius:4px; font-size:11px; font-weight:700; text-transform:uppercase; white-space:nowrap; }
   .sev.critical { background:#490202; color:#ff7b72; }
   .sev.high { background:#4a2600; color:#f0883e; }
   .sev.medium { background:#3b2f00; color:#d29922; }
@@ -53,6 +57,10 @@
     <div><strong>Drop any binary, script, PDF, or suspicious artifact here</strong> or click to browse</div>
     <div class="status" id="status">Zero bytes leave your browser. Runs freestanding zero-import <code>blood-yara.wasm</code> locally.</div>
   </label>
+  <div class="toolbar" style="margin-top:10px">
+    <button class="btn primary" id="demoBtn">Load Synthetic PE64 Demo</button>
+    <span class="status" style="margin:0">Includes PE64 RWX `.text`, injector APIs, and shadow-copy tamper command (zero real malware).</span>
+  </div>
   <div class="kpis hidden" id="kpis"></div>
   <div class="tabs hidden" id="tabs">
     <button class="tab active" data-tab="matches">Matches</button>
@@ -305,6 +313,28 @@
   $("yaraDiffDlSarif").onclick = () => dlYaraDiff(lastDiffSarif, "application/sarif+json;charset=utf-8", "blood-yara-diff.sarif");
   $("yaraDiffDlJunit").onclick = () => dlYaraDiff(lastDiffJunit, "application/xml;charset=utf-8", "blood-yara-diff.junit.xml");
   $("yaraDiffDlIntoto").onclick = () => dlYaraDiff(lastDiffIntoto, "application/json;charset=utf-8", "blood-yara-diff.intoto.jsonl");
+  function mkDemoPeBytes() {
+    const enc = new TextEncoder();
+    const out = [];
+    const pushZeros = n => { for (let i = 0; i < n; i++) out.push(0); };
+    out.push(0x4d, 0x5a); pushZeros(58); out.push(0x40, 0, 0, 0);
+    out.push(0x50, 0x45, 0, 0, 0x64, 0x86, 1, 0); pushZeros(12); out.push(0xf0, 0, 0x22, 0);
+    pushZeros(240);
+    // .text section header (40 bytes) with MEM_EXECUTE|MEM_READ|MEM_WRITE (0xE0000020)
+    out.push(...enc.encode(".text")); pushZeros(31); out.push(0x20, 0x00, 0x00, 0xe0);
+    const tail = "VirtualAllocEx WriteProcessMemory CreateRemoteThread ReflectiveLoader\nvssadmin.exe delete shadows /all /quiet\n";
+    out.push(...enc.encode(tail));
+    return new Uint8Array(out);
+  }
+  $("demoBtn").addEventListener("click", () => {
+    if (!wasmModule) return;
+    lastName = "demo-pe64-rwx.exe";
+    const t0 = performance.now();
+    lastBytes = mkDemoPeBytes();
+    const rep = JSON.parse(callWasm(lastBytes, lastName, "json"));
+    $("status").textContent = `Scanned ${lastName} (${lastBytes.length} B) in ${(performance.now()-t0).toFixed(1)} ms (0 network bytes, 0 WASM imports).`;
+    renderAll(rep);
+  });
   const dz = $("dropZone");
   dz.addEventListener("dragover", e => { e.preventDefault(); dz.classList.add("over"); });
   dz.addEventListener("dragleave", () => dz.classList.remove("over"));
