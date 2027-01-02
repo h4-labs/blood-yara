@@ -6,6 +6,8 @@ Zero dependencies, pure Blood `0.0.30`, linear-time Thompson NFA regexes (`CWE-1
 
 **[Open Browser Studio](https://h4-labs.github.io/blood-yara/)** · **[Releases](https://github.com/h4-labs/blood-yara/releases/latest)**
 
+![blood-yara browser studio scanning synthetic PE64 RWX binary offline](docs/studio.png)
+
 ## Install in 10 Seconds
 
 ```bash
