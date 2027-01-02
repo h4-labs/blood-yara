@@ -15,7 +15,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Scan with bloodtrap (BTRAP-001..016)
-        uses: h4-labs/bloodtrap@bd07ddf70f758ffad7b37a6ffe1837c30595e36f # v0.5.1
+        uses: h4-labs/bloodtrap@80d63087b1403f46d8c5c92e1979d0fc5bd66663 # v0.5.2
         with:
           path: "."
           format: "sarif"
