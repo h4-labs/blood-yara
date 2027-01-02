@@ -14,13 +14,13 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - name: Scan with bloodtrap (BTRAP-001..015)
+      - name: Scan with bloodtrap (BTRAP-001..016)
         uses: h4-labs/bloodtrap@bd07ddf70f758ffad7b37a6ffe1837c30595e36f # v0.5.1
         with:
           path: "."
           format: "sarif"
           min-severity: "medium"
-          fail-on: "none"
+          fail-on: "high"
           output: "bloodtrap.sarif"
 
       - name: Gate BTRAP-014 (MIN negation overflow)
