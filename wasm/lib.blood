@@ -14,6 +14,7 @@ pub fn byara_scan(input: [u8], filename: [u8], fmt: [u8], mut out_buf: [u8]) -> 
     let rbytes = std.bytes.of_str(result)
     let n = rbytes.len()
     if n > out_buf.len() {
+        if n > 2147483647u64 { return -2147483647 }
         return -(n.to_i32())
     }
     for i in 0u64..n {
@@ -38,6 +39,7 @@ pub fn byara_diff(base: [u8], head: [u8], fmt: [u8], mut out_buf: [u8]) -> i32 {
     let rbytes = std.bytes.of_str(result)
     let n = rbytes.len()
     if n > out_buf.len() {
+        if n > 2147483647u64 { return -2147483647 }
         return -(n.to_i32())
     }
     for i in 0u64..n {
